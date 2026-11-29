@@ -22,7 +22,8 @@ use DateTimeImmutable;
  *
  * Bewusst ohne Herkunftsdetails (MAPI-Eigenschaften, Codepages, Speicher),
  * damit ein Aufrufer Nachrichten aus verschiedenen Quellen gleich behandeln
- * kann. Erzeugt z. B. von {@see \CommonToolkit\Parsers\OutlookMessageParser}.
+ * kann. Erzeugt von {@see \CommonToolkit\Parsers\OutlookMessageParser} (.msg)
+ * und {@see \CommonToolkit\Parsers\EmlMessageParser} (.eml).
  */
 final class Message {
     /**

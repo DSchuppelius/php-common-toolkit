@@ -28,6 +28,7 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **Data URLs**: `DataUrlHelper::decode()` / `::parse()` / `::encode()` — strict RFC 2397 decoding with size limit and content-based type check (e.g. signature images from a canvas)
 - **EPC QR (Girocode)**: `EpcQrBuilder` writes the payload, `EpcQrParser::parse()` / `::tryParse()` reads it back (EPC069-12 version 001/002, charsets 1–8 converted to UTF-8, the builder's limits, IBAN check digits reported via `isIbanValid()`, amount as decimal string)
 - **Outlook .msg**: `OutlookMessageParser` reads MS-OXMSG messages in pure PHP into a format-neutral `Entities\Mail\Message` (sender with SMTP preference, To/Cc/Bcc, date, Message-ID, headers, text and HTML body, attachments, embedded messages), with limits for file size, attachment count/bytes and nesting depth; `CompoundFileReader` is the underlying MS-CFB reader (also for other OLE2 containers)
+- **Internet mail .eml**: `EmlMessageParser` reads RFC 5322/MIME messages in pure PHP (no ext-imap) into the same `Entities\Mail\Message` (RFC 2047 headers, RFC 2231 parameters, base64/quoted-printable, charsets, embedded `message/rfc822`), linear in the input and with limits for file size, attachments, nesting depth and MIME structure; `assertStructure()` is the cheap check for uploads
 
 ---
 
@@ -42,7 +43,7 @@ src/
 ├── Exceptions/         # Exceptions (Parsers)
 ├── Generators/         # Document generators (CEF, CSV, XLSX, XML)
 ├── Helper/             # Utility classes (Data, FileSystem, Geo, Media, Office, Shell, Java, Platform)
-├── Parsers/            # Document parsers (Compound File, CSV, HTML, ICalendar, Outlook .msg, Payment/EPC QR, XLSX, XML)
+├── Parsers/            # Document parsers (Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, Payment/EPC QR, XLSX, XML)
 ├── PHPStan/            # PHPStan rule: processes only via Shell
 ├── Traits/             # Reusable traits
 └── ValueObjects/       # Typed value objects (Gtin, IpAddress, ByteSize, Duration, ...)
@@ -272,6 +273,33 @@ Grenzen (Parameter mit Vorgabe): `maxFileBytes` 50 MiB, `maxAttachments` 100 und
 `MalformedDocumentException` — nie Warnungen oder Endlosschleifen (Zyklen in Sektorketten und im Verzeichnis,
 Verweise außerhalb der Datei, doppelt belegte Sektoren). Ein RTF-komprimierter Körper wird nicht gewandelt
 (`hasRtfBody()`).
+
+### Internet-Nachrichten (.eml)
+
+```php
+use CommonToolkit\Parsers\EmlMessageParser;
+
+$message = EmlMessageParser::fromFile('anfrage.eml');   // oder ::fromString($bytes, documentName: 'anfrage.eml')
+$message->getFrom()?->getAddress();      // erste Adresse der From-Kopfzeile
+$message->getTo();                       // list<Recipient>, Gruppen aufgelöst
+$message->getDate();                     // Date-Kopfzeile in UTC
+$message->getTextBody();                 // UTF-8, aus dem Zeichensatz des Teils gewandelt
+$message->getHtmlBody();
+$message->getAttachments();              // wie beim .msg, eingebettete Nachrichten bereits gelesen
+
+EmlMessageParser::assertStructure($bytes);   // billige Prüfung beim Hochladen, dekodiert nichts
+```
+
+Dieselbe `Message` wie beim `.msg`, reines PHP ohne ext-imap. Kopfzeilen nach RFC 2047 (ein Zeichen, das der
+Absender über zwei kodierte Wörter verteilt hat, bleibt ganz), Parameter nach RFC 2231, base64 und
+quoted-printable; Texte ohne oder mit unbekanntem Zeichensatz gelten als UTF-8, sonst als Windows-1252. Körper
+sind `text/plain`- und `text/html`-Teile ohne Dateinamen; alles andere ist Anhang.
+
+Der Leser arbeitet linear über Positionen im Eingabetext. Grenzen wie beim `.msg` (`maxFileBytes`,
+`maxAttachments`, `maxAttachmentBytes`, `maxDepth`), dazu feste Grenzen für den Aufbau: Kopfbereich je Teil
+128 KiB und zusammen 1 MiB, MIME-Teile (das Vierfache von `maxAttachments`, mindestens 50), acht Ebenen
+multipart. Überschreitung wirft `DocumentLimitExceededException` (`getKind()`: `bytes`, `entries`, `depth`,
+`structure`), eine Eingabe ohne Mail-Kopfzeile `MalformedDocumentException`.
 
 ### CSV Processing
 
@@ -745,6 +773,14 @@ This project is licensed under the **MIT License**.
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.19.0 — Internet-Nachrichten (.eml) lesen
+
+- Neu: `Parsers\EmlMessageParser` (RFC 5322 mit MIME) liefert dieselbe `Entities\Mail\Message` wie der
+  `OutlookMessageParser`: `fromFile()`, `fromString()` und die billige Prüfung `assertStructure()`. Reines PHP,
+  linear in der Eingabe, mit Grenzen für Dateigröße, Anhänge, Tiefe eingebetteter Nachrichten und den Aufbau
+  (Kopfbereiche, MIME-Teile, Verschachtelung).
+- Neu: `DocumentLimitExceededException::KIND_STRUCTURE` (`structure`) für Grenzen des Nachrichtenaufbaus.
 
 ### 2.18.0 — Prüfziffern nach ISO/IEC 7064 MOD 97-10
 
