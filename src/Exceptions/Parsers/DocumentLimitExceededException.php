@@ -17,7 +17,7 @@ use RuntimeException;
 /**
  * Ein Parser oder Archiv-Leser hat eine konfigurierte Grenze überschritten:
  * entpackte Bytes, Zeilen, Datei-Einträge, das Kompressionsverhältnis oder
- * die Verschachtelungstiefe.
+ * die Verschachtelungstiefe oder den Aufbau einer Nachricht.
  * Bleibt eine RuntimeException, damit bestehende Aufrufer nichts ändern müssen;
  * `kind`/`limit`/`actual` erlauben eine übersetzte Meldung ohne Text-Vergleich.
  */
@@ -35,6 +35,9 @@ class DocumentLimitExceededException extends RuntimeException {
     /** Verschachtelungstiefe, z. B. eingebettete Nachrichten in Nachrichten (OutlookMessageParser). */
     public const KIND_DEPTH = 'depth';
 
+    /** Aufbau einer Nachricht: Kopfbereich, Anzahl oder Verschachtelung der MIME-Teile (EmlMessageParser). */
+    public const KIND_STRUCTURE = 'structure';
+
     public function __construct(
         string $message,
         private readonly string $kind,
@@ -45,7 +48,7 @@ class DocumentLimitExceededException extends RuntimeException {
         parent::__construct($message);
     }
 
-    /** `bytes`, `rows`, `entries`, `ratio` oder `depth`. */
+    /** `bytes`, `rows`, `entries`, `ratio`, `depth` oder `structure`. */
     public function getKind(): string {
         return $this->kind;
     }
