@@ -418,7 +418,7 @@ class BankHelperTest extends BaseTestCase {
         // — anders als in den Niederlanden — nicht darin, sondern nur in der Liste der
         // jeweiligen Stelle (OeNB, NBB). Beide liegen bei.
         self::assertSame('TRWIBEB1', BankHelper::bicFromIBAN('BE16967023680187'), 'BE: Bankcode = Stellen 5-7');
-        self::assertSame('RLNWATWWXXX', BankHelper::bicFromIBAN('AT483200000012345864'), 'AT: BLZ = Stellen 5-9');
+        self::assertSame('RLNWATWWXXX', BankHelper::bicFromIBAN('AT263200000012345678'), 'AT: BLZ = Stellen 5-9');
     }
 
     public function test_bic_from_iban_for_switzerland(): void {
@@ -458,7 +458,7 @@ class BankHelperTest extends BaseTestCase {
     public function test_bic_or_from_iban_derives_only_from_a_valid_iban(): void {
         self::assertSame('COBADEFFXXX', BankHelper::bicOrFromIBAN('', 'de89 3704 0044 0532 0130 00'));
         self::assertSame('ABNANL2AXXX', BankHelper::bicOrFromIBAN(null, 'NL91 ABNA 0417 1643 00'));
-        self::assertSame('RLNWATWWXXX', BankHelper::bicOrFromIBAN(' ', 'AT483200000012345864'));
+        self::assertSame('RLNWATWWXXX', BankHelper::bicOrFromIBAN(' ', 'AT263200000012345678'));
         self::assertNull(BankHelper::bicOrFromIBAN('', 'DE89370400440532013001'), 'Prüfsumme falsch');
         self::assertNull(BankHelper::bicOrFromIBAN('', 'DE85999999990001234567'), 'Bankleitzahl unbekannt');
         self::assertNull(BankHelper::bicOrFromIBAN('', 'DE00PSEUDO0000000000'), 'Pseudo-IBAN');

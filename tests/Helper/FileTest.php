@@ -610,12 +610,12 @@ class FileTest extends BaseTestCase {
             ]],
             'cp850-mit-doppelt-kodiertem-dos-text' => [
                 "BLZ;Konto;Umsatz;Verwendungszweck 1;Verwendungszweck 2;Gesch\x84ftvorgang;W\x84hrung;\x8Equivalenzbetrag;Geb\x81hr\r\n"
-                . str_repeat("HASPDEHHXXX;DE34200505501050805173;-529,19;\"EINZUG RATE/ANNUIT\xC5\xBDT Hambur\";\"r Str. 367, Hamburg F\xC2\x81r 01.\";;EUR;;\r\n"
-                    . "HASPDEHHXXX;DE34200505501050805173;2261,00;\"GUTSCHRIFT \xC5\xA1BERWEISUNG DAUE\";\" H.J. Mordhorst Holzhandel \";;EUR;;\r\n", 6),
+                . str_repeat("HASPDEHHXXX;DE91100800000012345678;-529,19;\"EINZUG RATE/ANNUIT\xC5\xBDT Hambur\";\"r Str. 367, Hamburg F\xC2\x81r 01.\";;EUR;;\r\n"
+                    . "HASPDEHHXXX;DE91100800000012345678;2261,00;\"GUTSCHRIFT \xC5\xA1BERWEISUNG DAUE\";\" Muster und Co. Holzhandel \";;EUR;;\r\n", 6),
                 [
                     "BLZ;Konto;Umsatz;Verwendungszweck 1;Verwendungszweck 2;Gesch\u{00E4}ftvorgang;W\u{00E4}hrung;\u{00C4}quivalenzbetrag;Geb\u{00FC}hr",
-                    "HASPDEHHXXX;DE34200505501050805173;-529,19;\"EINZUG RATE/ANNUIT\u{017D}T Hambur\";\"r Str. 367, Hamburg F\u{0081}r 01.\";;EUR;;",
-                    "HASPDEHHXXX;DE34200505501050805173;2261,00;\"GUTSCHRIFT \u{0161}BERWEISUNG DAUE\";\" H.J. Mordhorst Holzhandel \";;EUR;;",
+                    "HASPDEHHXXX;DE91100800000012345678;-529,19;\"EINZUG RATE/ANNUIT\u{017D}T Hambur\";\"r Str. 367, Hamburg F\u{0081}r 01.\";;EUR;;",
+                    "HASPDEHHXXX;DE91100800000012345678;2261,00;\"GUTSCHRIFT \u{0161}BERWEISUNG DAUE\";\" Muster und Co. Holzhandel \";;EUR;;",
                 ],
             ],
             'cp850-mit-doppelt-kodiertem-ae' => [
