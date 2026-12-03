@@ -186,7 +186,7 @@ class TifFile extends ConfiguredHelperAbstract {
             self::logErrorAndThrow(FileNotFoundException::class, "Die Dateien existieren nicht: " . implode(", ", $tiffFiles));
         }
 
-        $command = self::getConfiguredCommand("tiffcp", ["[INPUT]" => implode(" ", array_map('escapeshellarg', $tiffFiles)), "[OUTPUT]" => $mergedFile]);
+        $command = self::getConfiguredCommand("tiffcp", ["[INPUT]" => $tiffFiles, "[OUTPUT]" => $mergedFile]);
 
         if (empty($command)) {
             self::logErrorAndThrow(Exception::class, "tiffcp wurde nicht konfiguriert oder ist nicht installiert.");

@@ -62,7 +62,7 @@ class Java extends ConfiguredHelperAbstract {
             self::logErrorAndThrow(Exception::class, "Für CLASS-Ausführung müssen classpath, mainClass und runClass gesetzt sein.");
         }
 
-        $command = self::getConfiguredCommand("java-class", ["[CLASSPATH]" => escapeshellarg($classPath), "[MAINCLASS]" => escapeshellarg($mainClass), "[CLASS]" => escapeshellarg($runClass)]);
+        $command = self::getConfiguredCommand("java-class", ["[CLASSPATH]" => [$classPath], "[MAINCLASS]" => [$mainClass], "[CLASS]" => [$runClass]]);
         if (empty($command)) {
             self::logErrorAndThrow(Exception::class, "JAVA Klassen-Ausführung benötigt eine JAVA-Runtime. Bitte installieren Sie eine JAVA-Runtime.");
         }

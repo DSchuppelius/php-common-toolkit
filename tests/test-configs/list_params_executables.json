@@ -1,0 +1,16 @@
+{
+    "shellExecutables": {
+        "list-probe": {
+            "path": "php",
+            "required": false,
+            "description": "Zaehlt seine Argumente (ConfiguredHelperListParamsTest)",
+            "arguments": ["-r", "echo $argc - 1;", "--", "[INPUT]", "[OUTPUT]"]
+        },
+        "list-embedded": {
+            "path": "php",
+            "required": false,
+            "description": "Eingebetteter Platzhalter (ConfiguredHelperListParamsTest)",
+            "arguments": ["--file=[INPUT]"]
+        }
+    }
+}
