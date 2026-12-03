@@ -14,6 +14,8 @@ parameters:
         - src
         - tests
     tmpDir: var/phpstan
+    # Veraltete Ausnahmen (ignoreErrors, @phpstan-ignore) fallen auf, statt still liegen zu bleiben
+    reportUnmatchedIgnoredErrors: true
     excludePaths:
         # Absichtlich verbotene Aufrufe als Eingabe fuer NoDirectProcessCallRuleTest
         - tests/PHPStan/data/*
