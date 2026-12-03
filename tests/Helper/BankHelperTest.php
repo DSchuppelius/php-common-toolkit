@@ -91,13 +91,13 @@ class BankHelperTest extends BaseTestCase {
     /**
      * Bundesbank-IBAN-Regelwerk: Deutsche Bank, Commerzbank/comdirect und
      * Norisbank führen die Kontonummer mit zweistelliger Unterkontonummer.
-     * Ohne die Regel entstünde aus "3961547" die rechnerisch gültige, aber
-     * nicht existierende DE83100708480003961547.
+     * Ohne die Regel entstünde aus "1234567" die rechnerisch gültige, aber
+     * nicht existierende DE14100708480001234567.
      */
     public function test_generate_german_iban_appends_sub_account(): void {
-        $this->assertEquals('DE54100708480396154700', BankHelper::generateGermanIBAN('10070848', '3961547'), 'Deutsche Bank, siebenstellig');
-        $this->assertEquals('DE52120400000051598100', BankHelper::generateGermanIBAN('12040000', '515981'), 'Commerzbank, sechsstellig');
-        $this->assertEquals('DE58200411110587993700', BankHelper::generateGermanIBAN('20041111', '5879937'), 'comdirect, siebenstellig');
+        $this->assertEquals('DE41100708480123456700', BankHelper::generateGermanIBAN('10070848', '1234567'), 'Deutsche Bank, siebenstellig');
+        $this->assertEquals('DE14120400000012345600', BankHelper::generateGermanIBAN('12040000', '123456'), 'Commerzbank, sechsstellig');
+        $this->assertEquals('DE48200411110765432100', BankHelper::generateGermanIBAN('20041111', '7654321'), 'comdirect, siebenstellig');
     }
 
     /**
@@ -107,9 +107,9 @@ class BankHelperTest extends BaseTestCase {
      */
     public function test_generate_german_iban_leaves_other_accounts_untouched(): void {
         // Commerzbank, neunstellig – die Unterkontonummer steckt schon drin
-        $this->assertEquals('DE68100400000971130000', BankHelper::generateGermanIBAN('10040000', '971130000'));
+        $this->assertEquals('DE68100400000123456700', BankHelper::generateGermanIBAN('10040000', '123456700'));
         // Berliner Sparkasse: kein Institut mit Unterkontonummer
-        $this->assertEquals('DE91100500001068282696', BankHelper::generateGermanIBAN('10050000', '1068282696'));
+        $this->assertEquals('DE46100500001234567890', BankHelper::generateGermanIBAN('10050000', '1234567890'));
         // Sparkasse, siebenstellig – Länge allein löst die Regel nicht aus
         $this->assertEquals('DE65100500000001234567', BankHelper::generateGermanIBAN('10050000', '1234567'));
     }
@@ -425,7 +425,7 @@ class BankHelperTest extends BaseTestCase {
         if (!self::hatSchweizerBankenstamm()) {
             self::markTestSkipped('SIX-Bankenstamm fehlt (kein Netzabruf möglich).');
         }
-        self::assertSame('KBBECH22XXX', BankHelper::bicFromIBAN('CH1630790016245148291'), 'CH: IID = Stellen 5-9');
+        self::assertSame('KBBECH22XXX', BankHelper::bicFromIBAN('CH8930790000012345678'), 'CH: IID = Stellen 5-9');
     }
 
     public function test_bic_from_iban_strips_leading_zeros_of_bank_code(): void {
@@ -434,7 +434,7 @@ class BankHelperTest extends BaseTestCase {
         }
         // Die IBAN füllt den Bankcode auf feste Breite auf ("CH32 3000 0…" -> IID 30000),
         // die Quellen führen ihn ohne Auffüllung.
-        self::assertSame('POFICHBEXXX', BankHelper::bicFromIBAN('CH3230000001876930777'));
+        self::assertSame('POFICHBEXXX', BankHelper::bicFromIBAN('CH7430000000012345678'));
     }
 
     public function test_bic_from_iban_for_luxembourg(): void {

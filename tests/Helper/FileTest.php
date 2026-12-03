@@ -251,7 +251,7 @@ class FileTest extends BaseTestCase {
      * ckonverter 23.10.2026). Dasselbe hinter einem reinen ASCII-Anfang.
      */
     public function test_read_as_utf8_reads_euro_sign_behind_the_sample_as_iso_8859_15(): void {
-        $head = ":20:STARTUMS\r\n:25:25190001/0976643000\r\n:28C:11/1\r\n:60F:C231031EUR1000,00\r\n";
+        $head = ":20:STARTUMS\r\n:25:10080000/0012345678\r\n:28C:11/1\r\n:60F:C231031EUR1000,00\r\n";
         $block = ":61:2311021102D45,00NDDTNONREF\r\n:86:105?00SEPA-Basislastschrift?20Beitrag f\xFCr November?21Mitgliedsnummer 4711?32Verein f\xFCr Gartenfreunde\r\n"
             . ":61:2311031103C120,00NTRFNONREF\r\n:86:166?00\xDCberweisung?20Rechnung 2023-11 Danke?32M\xFCller Gartenbau GmbH\r\n";
         $asciiBlock = ":61:2311031103C120,00NTRFNONREF\r\n:86:166?00Ueberweisung?20Rechnung 2023-11 Danke?32Mueller Gartenbau GmbH\r\n";
@@ -330,7 +330,7 @@ class FileTest extends BaseTestCase {
      * Euro-Regel gilt wie in readAsUtf8 fuer die ganze Datei (ckonverter N6).
      */
     public function test_read_lines_as_utf8_reads_euro_sign_behind_the_sample_as_iso_8859_15(): void {
-        $head = ":20:STARTUMS\r\n:25:25190001/0976643000\r\n:28C:11/1\r\n:60F:C231031EUR1000,00\r\n";
+        $head = ":20:STARTUMS\r\n:25:10080000/0012345678\r\n:28C:11/1\r\n:60F:C231031EUR1000,00\r\n";
         $block = ":61:2311021102D45,00NDDTNONREF\r\n:86:105?00SEPA-Basislastschrift?20Beitrag f\xFCr November?21Mitgliedsnummer 4711?32Verein f\xFCr Gartenfreunde\r\n"
             . ":61:2311031103C120,00NTRFNONREF\r\n:86:166?00\xDCberweisung?20Rechnung 2023-11 Danke?32M\xFCller Gartenbau GmbH\r\n";
         $tail = ":61:2311231123D2,38NCHGNONREF\r\n:86:808?00Entgelt/Auslagen?20M\xFCller Datum Lieferung: 23.11.2023?222,00\xA4Anzahl: 1 USt. 19,0% 0,?2338\xA4Re.Nr. 3421300423\r\n"
@@ -558,8 +558,8 @@ class FileTest extends BaseTestCase {
         $ascii = "DRESDEFF100;DE91100800000012345678;;;;04.08.2025;46,35;\"SUMUP PID1270662 PAYOUT\";;;;\"SumUp Einzahlung\";\"Ref 2025 Nr 4711\";;;EUR;;;;;\r\n";
         $bytes = $ascii;
         foreach (['Eingehende', 'Ausgehende', 'Ausgehende', 'Ausgehende', 'Eingehende', 'Ausgehende'] as $i => $direction) {
-            $bytes .= "DRESDEFF100;DE91100800000012345678;;;;1$i.08.2025;-48,90;\"Lieferant GmbH\";;;DE06562500301000585260;\"$direction BankAberweisung \";"
-                . "\"Lieferant GmbH DE0656250030\";\"1000585260 Rechnung 2025-4711\";\"COP54LP2LR                 \";;EUR;\"$direction BankA\xACberweisung\";;;;;;;;;;;;;;;;\r\n";
+            $bytes .= "DRESDEFF100;DE91100800000012345678;;;;1$i.08.2025;-48,90;\"Lieferant GmbH\";;;DE62370400440532013001;\"$direction BankAberweisung \";"
+                . "\"Lieferant GmbH DE6237040044\";\"0532013001 Rechnung 2025-4711\";\"COP54LP2LR                 \";;EUR;\"$direction BankA\xACberweisung\";;;;;;;;;;;;;;;;\r\n";
         }
         $file = tempnam(sys_get_temp_dir(), 'sumup');
         file_put_contents($file, $bytes);
@@ -659,7 +659,7 @@ class FileTest extends BaseTestCase {
      * Akut + "ischen".
      */
     public function test_read_as_utf8_reads_latin1_with_typography_as_latin1(): void {
-        $bytes = ":20:STARTUMS\r\n:25:DE50100101788784724252\r\n:28C:0\r\n:60F:C260601EUR100,00\r\n"
+        $bytes = ":20:STARTUMS\r\n:25:DE21100800000012345677\r\n:28C:0\r\n:60F:C260601EUR100,00\r\n"
             . ":61:2606020602D12,00NMSCNONREF\r\n:86:177?00SEPA-Zahlung?20Ebay 0\xB002-14730-79155?21Amazon\xAB 20255 Luxemburg?22der Europ\xE4ischen Zentralbank\r\n"
             . ":61:2606030603D2,00NMSCNONREF\r\n:86:177?00SEPA-Zahlung?20Ebay 0\xB002-14730-79166?21Ebay 0\xB002-14730-79177?22Europ\xE4ischen Zahlung\r\n"
             . ":62F:C260630EUR86,00\r\n-\r\n";

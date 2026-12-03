@@ -56,8 +56,8 @@ class BankHelperSanitizeIbanTest extends BaseTestCase {
     public function test_strips_trailing_currency_without_space(): void {
         // MT940 :25:-Feld trägt die Währung direkt an der IBAN.
         $this->assertSame(
-            'DE27202208000027756428',
-            BankHelper::sanitizeIBAN('DE27202208000027756428EUR')
+            'DE21100800000012345677',
+            BankHelper::sanitizeIBAN('DE21100800000012345677EUR')
         );
     }
 

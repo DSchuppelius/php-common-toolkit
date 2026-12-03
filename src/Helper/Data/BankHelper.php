@@ -550,9 +550,9 @@ class BankHelper {
      * Ergänzt die zweistellige Unterkontonummer, wo das Institut sie führt.
      *
      * Bei Deutsche Bank, Commerzbank/comdirect und Norisbank nennen Anschreiben
-     * und Altbestände die Kontonummer oft ohne Unterkonto: aus "3961547" wird
-     * "0396154700", nicht "0003961547" – nur die erste Form ergibt die IBAN, die
-     * die Bank auch führt (DE54100708480396154700).
+     * und Altbestände die Kontonummer oft ohne Unterkonto: aus "1234567" wird
+     * "0123456700", nicht "0001234567" – nur die erste Form ergibt die IBAN, die
+     * die Bank auch führt (DE41100708480123456700).
      *
      * Die Regel greift ausschließlich bei sechs- und siebenstelligen
      * Kontonummern. Achtstellige und längere tragen die Unterkontonummer

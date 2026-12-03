@@ -404,7 +404,7 @@ class LineTest extends BaseTestCase {
 
     public function test_can_parse_complete_csv_data_line_with_excel_exponential_format(): void {
         // Excel-manipulierte Zeile mit Exponentialnotation sollte als valide erkannt werden
-        $excelLine = 'BYLADEM1001;DE51120300001019616752;;;;07.03.2024;-375,48;RIVERTY FUER AMAZON;;COBADEFFXXX;DE73478400650158014102;3,21001E+13;;;;;EUR;3,21001E+13';
+        $excelLine = 'TESTDEFFXXX;DE21100800000012345677;;;;01.02.2024;-123,45;MUSTERHANDEL GMBH;;TESTDEFFXXX;DE48100800000012345676;3,21001E+13;;;;;EUR;3,21001E+13';
 
         $this->assertTrue(
             StringHelper::canParseCompleteCSVDataLine($excelLine, ';'),
