@@ -31,7 +31,7 @@ class PersonNameHelper {
 
     public const SALUTATION_MS = 'ms';
 
-    /** Anredewörter (klein, ohne Punkt) → kanonische Anrede. */
+    /** Anredewörter (klein, ohne Punkt) -> kanonische Anrede. */
     private const SALUTATIONS = [
         'herr' => self::SALUTATION_MR, 'herrn' => self::SALUTATION_MR, 'hr' => self::SALUTATION_MR,
         'frau' => self::SALUTATION_MS, 'fr' => self::SALUTATION_MS,

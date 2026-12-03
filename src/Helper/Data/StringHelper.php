@@ -2325,10 +2325,10 @@ class StringHelper {
     /**
      * Wandelt einen (Import-/Formular-/CSV-)Wert tolerant in einen Boolean um.
      *
-     * - bool wird durchgereicht; int/float 1 → true, 0 → false, andere Zahlen → $default.
+     * - bool wird durchgereicht; int/float 1 -> true, 0 -> false, andere Zahlen -> $default.
      * - Strings werden getrimmt und per mb_strtolower verglichen: Standardlisten
      *   {@see PARSE_BOOL_TRUTHY} / {@see PARSE_BOOL_FALSY} (DE/EN/FR/IT/ES).
-     * - null, Leerstring und unbekannte Werte (auch andere Typen) → $default.
+     * - null, Leerstring und unbekannte Werte (auch andere Typen) -> $default.
      *
      * Eigene Listen ersetzen die jeweilige Standardliste vollständig (Einträge
      * werden ebenfalls getrimmt/kleingeschrieben).

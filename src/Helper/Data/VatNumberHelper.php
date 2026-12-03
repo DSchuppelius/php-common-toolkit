@@ -668,7 +668,7 @@ class VatNumberHelper {
     /**
      * Rumänien: CUI/CIF mit 2 bis 10 Ziffern, die letzte ist die Prüfziffer.
      * Rumpf links mit Nullen auf 9 Stellen auffüllen, mit 7,5,3,2,1,7,5,3,2
-     * gewichten, Summe × 10 mod 11; Rest 10 ergibt 0. Die Länge allein lässt
+     * gewichten, Summe * 10 mod 11; Rest 10 ergibt 0. Die Länge allein lässt
      * schon "RO12" zu (2 Ziffern sind ein gültiges Format) — erst die Prüfziffer
      * trennt (RO19 ja, RO12 nein).
      */

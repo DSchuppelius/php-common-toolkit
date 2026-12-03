@@ -101,16 +101,16 @@ final class CompoundFileReader {
     /** @var array<int, DirectoryEntry> */
     private array $entries = [];
 
-    /** @var array<int, list<int>> Speicher-ID → IDs der Kinder */
+    /** @var array<int, list<int>> Speicher-ID -> IDs der Kinder */
     private array $children = [];
 
-    /** @var array<int, array<string, int>> Speicher-ID → (Name in Großschreibung → Kind-ID) */
+    /** @var array<int, array<string, int>> Speicher-ID -> (Name in Großschreibung -> Kind-ID) */
     private array $childIndex = [];
 
-    /** @var array<int, int> Sektor → Besitzer */
+    /** @var array<int, int> Sektor -> Besitzer */
     private array $sectorOwner = [];
 
-    /** @var array<int, int> Mini-Sektor → Eintrags-ID */
+    /** @var array<int, int> Mini-Sektor -> Eintrags-ID */
     private array $miniSectorOwner = [];
 
     private ?string $miniStream = null;

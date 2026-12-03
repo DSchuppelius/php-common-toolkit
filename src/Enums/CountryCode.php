@@ -359,7 +359,7 @@ enum CountryCode: string {
     }
 
     /**
-     * Codes, die ICU als Alias eines Nachfolgestaats auflöst (AN → "Curaçao")
+     * Codes, die ICU als Alias eines Nachfolgestaats auflöst (AN -> "Curaçao")
      * und die daher immer das deutsche Label erhalten.
      */
     private const INTL_ALIASED_CODES = ['AN'];

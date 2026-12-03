@@ -1750,7 +1750,7 @@ class DateHelper {
 
     /**
      * Formatzeichen für die Jahresangabe eines Trennzeichen-Datums: vier
-     * Stellen "Y", zwei Stellen "y" (00–69 → 20xx, 70–99 → 19xx, wie PHP).
+     * Stellen "Y", zwei Stellen "y" (00–69 -> 20xx, 70–99 -> 19xx, wie PHP).
      * Ein- und dreistellige Jahre sind kein Datum.
      */
     private static function yearFormatChar(string $yearDigits): ?string {
