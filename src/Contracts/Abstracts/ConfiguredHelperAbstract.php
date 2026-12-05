@@ -14,6 +14,8 @@ namespace CommonToolkit\Contracts\Abstracts;
 
 use ConfigToolkit\{CommandBuilder, ConfigLoader};
 use Exception;
+use InvalidArgumentException;
+use ReflectionClass;
 
 /**
  * Abstrakte Basisklasse für Helper mit Executable-Konfiguration.
@@ -32,17 +34,24 @@ abstract class ConfiguredHelperAbstract extends HelperAbstract {
      */
     private static array $commandBuilders = [];
 
+    /** Ob der installierte CommandBuilder Listen als Platzhalterwert annimmt (null = noch nicht geprueft). */
+    private static ?bool $builderTakesLists = null;
+
     /**
      * Gibt den vollständigen Befehl zurück, der in der Konfiguration definiert ist und fügt die Parameter hinzu.
      *
+     * Ein Wert darf eine Liste sein: Sie steht fuer mehrere Argumente an einem Platzhalter,
+     * jedes Element wird einzeln escaped und nie am Inhalt gedeutet
+     * (['[INPUT]' => [$a, $b]] statt implode(' ', array_map('escapeshellarg', ...))).
+     *
      * @param string $commandName Der Name des Kommandos.
-     * @param array<string, string> $params Die Parameter, die in der Konfiguration ersetzt werden sollen.
+     * @param array<string, string|list<string>> $params Die Parameter, die in der Konfiguration ersetzt werden sollen.
      * @param string $type Der Typ der Konfiguration (z.B. 'shellExecutables').
      * @return string|null Der vollständige Befehl oder null bei Fehler.
      */
     protected static function getConfiguredCommand(string $commandName, array $params = [], string $type = 'shellExecutables'): ?string {
         $builder = self::getCommandBuilder();
-        $command = $builder->build($commandName, $params, [], $type);
+        $command = $builder->build($commandName, self::listParamsForBuilder($params), [], $type);
 
         if ($command !== null) {
             self::logDebug("Kommando generiert für '$commandName': $command");
@@ -62,9 +71,13 @@ abstract class ConfiguredHelperAbstract extends HelperAbstract {
      * Umleitungen) funktionieren auf diesem Weg nicht.
      *
      * @param string $commandName Der Name des Kommandos.
-     * @param array<string, string> $params Die Platzhalter-Ersetzungen (z. B. ['[INPUT]' => $datei]).
+     * Eine Liste als Wert steht fuer mehrere Argumente; sie ist nur an einem Argument
+     * erlaubt, das ausschliesslich aus dem Platzhalter besteht.
+     *
+     * @param array<string, string|list<string>> $params Die Platzhalter-Ersetzungen (z. B. ['[INPUT]' => $datei]).
      * @param string $type Der Typ der Konfiguration (z.B. 'shellExecutables').
      * @return list<string>|null Programm und Argumente oder null, wenn das Kommando nicht konfiguriert oder nicht verfuegbar ist.
+     * @throws InvalidArgumentException Wenn eine Liste in ein Argument mit eingebettetem Platzhalter eingesetzt werden soll.
      */
     protected static function getConfiguredArgv(string $commandName, array $params = [], string $type = 'shellExecutables'): ?array {
         $config = self::getCommandBuilder()->getExecutableConfig($commandName, $type);
@@ -76,9 +89,29 @@ abstract class ConfiguredHelperAbstract extends HelperAbstract {
 
         $argv = [$path];
         $arguments = $config['arguments'] ?? [];
+        $lists = [];
+        $scalars = [];
+        foreach ($params as $placeholder => $value) {
+            if (is_array($value)) {
+                $lists[$placeholder] = $value;
+            } else {
+                $scalars[$placeholder] = $value;
+            }
+        }
         foreach (is_array($arguments) ? $arguments : [] as $argument) {
             $argument = (string) $argument;
-            $resolved = $params === [] ? $argument : str_replace(array_keys($params), array_values($params), $argument);
+            if (array_key_exists($argument, $lists)) {
+                foreach ($lists[$argument] as $element) {
+                    $argv[] = (string) $element;
+                }
+                continue;
+            }
+            foreach (array_keys($lists) as $placeholder) {
+                if ($placeholder !== '' && str_contains($argument, (string) $placeholder)) {
+                    throw new InvalidArgumentException("Argumentliste fuer den eingebetteten Platzhalter '$placeholder' in '$argument' nicht moeglich");
+                }
+            }
+            $resolved = $scalars === [] ? $argument : str_replace(array_keys($scalars), array_values($scalars), $argument);
             if (array_key_exists($argument, $params) && trim($resolved) === '') {
                 continue;
             }
@@ -94,19 +127,48 @@ abstract class ConfiguredHelperAbstract extends HelperAbstract {
      * Gibt den vollständigen Java-Befehl zurück (java -jar ...).
      *
      * @param string $commandName Der Name des Java-Executables.
-     * @param array<string, string> $params Die Parameter, die in der Konfiguration ersetzt werden sollen.
+     * @param array<string, string|list<string>> $params Die Parameter, die in der Konfiguration ersetzt werden sollen (Liste = mehrere Argumente).
      * @param string $javaSection Die Sektion für Java-Executables.
      * @return string|null Der vollständige Befehl oder null bei Fehler.
      */
     protected static function getConfiguredJavaCommand(string $commandName, array $params = [], string $javaSection = 'javaExecutables'): ?string {
         $builder = self::getCommandBuilder();
-        $command = $builder->buildJava($commandName, $params, [], $javaSection);
+        $command = $builder->buildJava($commandName, self::listParamsForBuilder($params), [], $javaSection);
 
         if ($command !== null) {
             self::logDebug("Java-Kommando generiert für '$commandName': $command");
         }
 
         return $command;
+    }
+
+    /**
+     * Reicht Listenwerte an den CommandBuilder durch, sofern er sie kennt (config-toolkit
+     * mit strengem Modus). Ein aelterer CommandBuilder bekommt stattdessen die einzeln
+     * escapte Folge als Zeichenkette - er uebernimmt sie unveraendert, das Ergebnis ist
+     * dasselbe: ein Argument je Listenelement.
+     *
+     * Der Rueckgabetyp bleibt bewusst offen: Welche Werte build() annimmt, haengt von der
+     * installierten config-toolkit-Fassung ab (bis 0.5.15 nur Zeichenketten).
+     *
+     * @param array<string, string|list<string>> $params
+     * @return array<string, mixed>
+     */
+    private static function listParamsForBuilder(array $params): array {
+        // Reflection statt method_exists(): die Antwort haengt von der installierten
+        // Fassung ab und darf von der statischen Analyse nicht vorweggenommen werden.
+        self::$builderTakesLists ??= (new ReflectionClass(CommandBuilder::class))->hasMethod('setStrictMode');
+        if (self::$builderTakesLists) {
+            return $params;
+        }
+
+        foreach ($params as $placeholder => $value) {
+            if (is_array($value)) {
+                $params[$placeholder] = implode(' ', array_map(static fn ($element): string => escapeshellarg((string) $element), $value));
+            }
+        }
+
+        return $params;
     }
 
     /**

@@ -97,7 +97,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return string|false Der erkannte Typ oder false bei Fehler.
      */
     private static function detectViaShell(string $commandName, string $file): string|false {
-        $command = self::getConfiguredCommand($commandName, ['[INPUT]' => escapeshellarg($file)]);
+        $command = self::getConfiguredCommand($commandName, ['[INPUT]' => [$file]]);
         if (empty($command)) {
             return self::logErrorAndReturn(false, "Kein Befehl für $commandName gefunden.");
         }
