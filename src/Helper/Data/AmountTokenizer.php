@@ -35,7 +35,7 @@ final class AmountTokenizer {
     /**
      * Alle Betrags-Token einer Zeile, von links nach rechts.
      *
-     * @param bool $skipPercent Zahlen direkt vor „%“ auslassen („MwSt 19,00 % 234,56“ → nur 234,56).
+     * @param bool $skipPercent Zahlen direkt vor „%“ auslassen („MwSt 19,00 % 234,56“ -> nur 234,56).
      * @return list<AmountToken>
      */
     public static function tokens(string $line, bool $skipPercent = false): array {

@@ -890,7 +890,7 @@ class WebLinkHelper {
      * eckigen Klammern; der Port muss eine gültige Portnummer sein.
      *
      * Schema und Host werden kleingeschrieben (RFC 6454, Abschnitt 4) – bei
-     * IPv6-Literalen betrifft das nur die Hex-Ziffern ("[FE80::1]" → "[fe80::1]").
+     * IPv6-Literalen betrifft das nur die Hex-Ziffern ("[FE80::1]" -> "[fe80::1]").
      *
      * @param list<string> $schemes Erlaubte Schemata, kleingeschrieben.
      */

@@ -2106,7 +2106,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
     }
 
     /**
-     * MIME-Typ → übliche Endung. Je Endung steht der kanonische MIME-Typ zuerst;
+     * MIME-Typ -> übliche Endung. Je Endung steht der kanonische MIME-Typ zuerst;
      * {@see mimeTypeForExtension()} liest die Tabelle rückwärts.
      *
      * @var array<string, string>

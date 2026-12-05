@@ -434,7 +434,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
     }
 
     /**
-     * Entfernt nachlaufende Trennzeichen („dir/" → „dir"), das Wurzelverzeichnis bleibt.
+     * Entfernt nachlaufende Trennzeichen („dir/" -> „dir"), das Wurzelverzeichnis bleibt.
      */
     private static function withoutTrailingSeparator(string $directory): string {
         $trimmed = rtrim($directory, '/\\');

@@ -152,7 +152,7 @@ class BankHelper {
             return null;
         }
 
-        // Ungültiges UTF-8 lässt /u scheitern → ASCII-Whitespace-Fallback.
+        // Ungültiges UTF-8 lässt /u scheitern -> ASCII-Whitespace-Fallback.
         $stripped = preg_replace('/\s+/u', '', $bic) ?? preg_replace('/\s+/', '', $bic) ?? '';
         $normalized = strtoupper($stripped);
 
