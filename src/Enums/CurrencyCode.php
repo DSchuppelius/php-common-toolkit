@@ -62,8 +62,7 @@ enum CurrencyCode: string {
     case CyprusPound = 'CYP'; // CYP - Zypriotisches Pfund
     case CzechKoruna = 'CZK'; // CZK - Tschechische Kronen
     case GermanMark = 'DEM'; // DEM - Deutsche Mark
-    case DjiboutiFrancOld = 'DJF'; // DJF - Dschibuti Franc - alt
-    case DjiboutiFranc = 'DJV'; // DJV - Dschibuti Franc
+    case DjiboutiFranc = 'DJF'; // DJF - Dschibuti Franc
     case DanishKrone = 'DKK'; // DKK - Dänische Krone
     case DominicanPeso = 'DOP'; // DOP - Dominikanische Peso
     case AlgerianDinar = 'DZD'; // DZD - Algerischer Dinar
@@ -266,7 +265,6 @@ enum CurrencyCode: string {
             self::CyprusPound => 'Zypriotisches Pfund',
             self::CzechKoruna => 'Tschechische Kronen',
             self::GermanMark => 'Deutsche Mark',
-            self::DjiboutiFrancOld => 'Dschibuti Franc - alt',
             self::DjiboutiFranc => 'Dschibuti Franc',
             self::DanishKrone => 'Dänische Krone',
             self::DominicanPeso => 'Dominikanische Peso',
@@ -461,7 +459,6 @@ enum CurrencyCode: string {
             self::AngolaKwanzaROld,        // AOR
             self::AzerbaijaniManatOld,     // AZM
             self::SerbianDinarOld,         // CSD
-            self::DjiboutiFrancOld,        // DJF
             self::SudaneseDinarOld,        // SDD
             self::TajikistaniRuble,        // TJR
             self::TurkmenistaniManatOld,   // TMM

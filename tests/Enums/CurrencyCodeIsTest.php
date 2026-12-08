@@ -16,6 +16,13 @@ use CommonToolkit\Enums\CurrencyCode;
 use Tests\Contracts\BaseTestCase;
 
 final class CurrencyCodeIsTest extends BaseTestCase {
+    public function test_the_djibouti_franc_is_djf_and_current(): void {
+        // Bis v2.19.1.1 stand DJF als "alt" und der in ISO 4217 nicht vergebene Code DJV als gueltig
+        $this->assertSame('DJF', CurrencyCode::DjiboutiFranc->value);
+        $this->assertFalse(CurrencyCode::DjiboutiFranc->isHistorical());
+        $this->assertNotContains('DJV', array_map(static fn (CurrencyCode $code): string => $code->value, CurrencyCode::cases()));
+    }
+
     public function test_is_with_exact_string(): void {
         $this->assertTrue(CurrencyCode::Euro->is('EUR'));
         $this->assertTrue(CurrencyCode::USDollar->is('USD'));
