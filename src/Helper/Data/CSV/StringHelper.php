@@ -702,7 +702,8 @@ final class StringHelper extends BaseStringHelper {
                 }
             }
 
-            if (!$inQuotes && $char === $enclosure && ($prev !== $delimiter && $prev !== '')) {
+            // Zeilenanfang ($prev === '') hat das Feld oben schon geoeffnet
+            if (!$inQuotes && $char === $enclosure && $prev !== $delimiter) {
                 $errormsg = sprintf(
                     'Ungültige CSV-Zeile – Unerwartetes Enclosure bei Index %d (%s)',
                     $i,

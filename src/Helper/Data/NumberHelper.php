@@ -1387,7 +1387,7 @@ class NumberHelper {
         if ($mode === RoundingMode::Truncate) {
             $result = '0';
             foreach ($numbers as $number) {
-                $result = bcadd($result, (string) $number, $scale);
+                $result = bcadd($result, self::numericOperand($number), $scale);
             }
             return $result;
         }
@@ -1398,7 +1398,7 @@ class NumberHelper {
         }
         $result = '0';
         foreach ($numbers as $number) {
-            $result = bcadd($result, (string) $number, $work);
+            $result = bcadd($result, self::numericOperand($number), $work);
         }
         return self::roundPrecise($result, $scale, $mode);
     }
@@ -1425,9 +1425,9 @@ class NumberHelper {
             }
         }
 
-        $result = (string) array_shift($numbers);
+        $result = self::numericOperand(array_shift($numbers));
         foreach ($numbers as $number) {
-            $result = bcsub($result, (string) $number, $work);
+            $result = bcsub($result, self::numericOperand($number), $work);
         }
         return $mode === RoundingMode::Truncate ? $result : self::roundPrecise($result, $scale, $mode);
     }
@@ -1508,6 +1508,22 @@ class NumberHelper {
      */
     private static function asNumericString(string $value): string {
         return is_numeric($value) ? $value : '0';
+    }
+
+    /**
+     * Zahl eines Precise-Aufrufs als numeric-string. Was keine Zahl ist - auch
+     * INF und NAN, die ein float als "INF"/"NAN" liefert - scheitert hier mit
+     * derselben Fehlerklasse wie bisher in bcmath, statt als 0 weiterzurechnen.
+     *
+     * @return numeric-string
+     */
+    private static function numericOperand(int|float|string $value): string {
+        $text = (string) $value;
+        if (!is_numeric($text) || (is_float($value) && !is_finite($value))) {
+            throw new \ValueError(sprintf('Keine endliche Zahl: "%s"', $text));
+        }
+
+        return $text;
     }
 
     /**
@@ -1776,7 +1792,7 @@ class NumberHelper {
         $absTotal = self::absPrecise(self::asNumericString(trim($total)));
         $work = $scale + 8;
 
-        $weightStrings = array_map(static fn ($w): string => (string) $w, array_values($weights));
+        $weightStrings = array_map(self::numericOperand(...), array_values($weights));
         $weightSum = self::sumPrecise($weightStrings, $work);
         if (bccomp($weightSum, '0', $work) <= 0) {
             $weightStrings = array_fill(0, $n, '1');
@@ -1848,7 +1864,7 @@ class NumberHelper {
             return bcadd('0', '0', $scale);
         }
         $work = $scale + 6;
-        $sum = self::sumPrecise(array_map(static fn ($n): string => (string) $n, $numbers), $work);
+        $sum = self::sumPrecise(array_map(self::numericOperand(...), $numbers), $work);
         return self::roundPrecise(bcdiv($sum, (string) count($numbers), $work), $scale, $mode);
     }
 
@@ -1864,7 +1880,7 @@ class NumberHelper {
         if (empty($numbers)) {
             return bcadd('0', '0', $scale);
         }
-        $nums = array_map(static fn ($n): string => (string) $n, array_values($numbers));
+        $nums = array_map(self::numericOperand(...), array_values($numbers));
         $work = $scale + 6;
         usort($nums, static fn (string $a, string $b): int => bccomp($a, $b, $work));
 
@@ -1887,7 +1903,7 @@ class NumberHelper {
         if (empty($numbers)) {
             return null;
         }
-        $nums = array_map(static fn ($n): string => (string) $n, array_values($numbers));
+        $nums = array_map(self::numericOperand(...), array_values($numbers));
         $scale ??= max(array_map(static fn (string $n): int => self::decimalScale(trim($n)), $nums));
         $min = $nums[0];
         foreach ($nums as $n) {
@@ -1909,7 +1925,7 @@ class NumberHelper {
         if (empty($numbers)) {
             return null;
         }
-        $nums = array_map(static fn ($n): string => (string) $n, array_values($numbers));
+        $nums = array_map(self::numericOperand(...), array_values($numbers));
         $scale ??= max(array_map(static fn (string $n): int => self::decimalScale(trim($n)), $nums));
         $max = $nums[0];
         foreach ($nums as $n) {

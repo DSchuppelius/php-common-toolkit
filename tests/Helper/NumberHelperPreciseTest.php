@@ -235,6 +235,14 @@ class NumberHelperPreciseTest extends BaseTestCase {
         $this->assertEquals('0.01', NumberHelper::sumPrecise(['0.004', '0.004', '0.004'], 2, RoundingMode::HalfUp));
     }
 
+    public function test_a_non_finite_float_is_refused_instead_of_summed_as_zero(): void {
+        $this->assertSame('3.5', NumberHelper::sumPrecise([1, 2.5], 1));
+        $this->assertSame('1', NumberHelper::minOfPrecise([1.0, '2.50']));
+
+        $this->expectException(\ValueError::class);
+        NumberHelper::sumPrecise([1, INF], 2);
+    }
+
     public function test_divide_precise_zero_check_uses_full_precision(): void {
         // "0.4" bei $scale=0 darf NICHT als Division durch Null gelten
         $this->assertEquals('5', NumberHelper::dividePrecise('2', '0.4', 0, RoundingMode::HalfUp));
