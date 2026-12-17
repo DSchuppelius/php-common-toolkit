@@ -97,7 +97,10 @@ class BankHelper {
             return false;
         }
         $value = str_replace(' ', '', $value);
-        if (preg_match("/^[A-Z]{2}[A-Z0-9]{14,33}\$/", $value) !== 1) {
+        // ISO 13616: Stellen 3-4 sind die Prüfziffern, also Ziffern. Ohne diese Regel
+        // galt ein Name, der ohne Leerzeichen die Länge seines "Lands" hat, als IBAN
+        // ("MDCM SFRAJMV GEFQCEO OZDBNR": 24 Buchstaben, MD = Moldau).
+        if (preg_match("/^[A-Z]{2}[0-9]{2}[A-Z0-9]{12,31}\$/", $value) !== 1) {
             return false;
         }
         // Länderlänge prüfen: "DE…1123BIC" (25 Zeichen) ist keine deutsche IBAN
@@ -481,8 +484,8 @@ class BankHelper {
      */
     public static function checkIBAN(string $iban): bool {
         $iban = strtoupper(str_replace(' ', '', $iban));
-        // ISO 13616: Stellen 3–4 sind Ziffern; Mod 97 allein ließe Buchstabenpaare als Prüfziffer durch.
-        if (!self::isIBAN($iban) || !ctype_digit(substr($iban, 2, 2))) {
+        // ISO 13616: Stellen 3–4 sind Ziffern (prüft isIBAN); Mod 97 allein ließe Buchstabenpaare durch.
+        if (!self::isIBAN($iban)) {
             return false;
         }
 

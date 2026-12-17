@@ -54,6 +54,14 @@ class BankHelperTest extends BaseTestCase {
         $this->assertFalse(BankHelper::isIBAN("INVALID_IBAN"));
     }
 
+    public function test_is_iban_needs_digits_as_check_digits(): void {
+        // Name ohne Leerzeichen in der Länge des "Lands" (MD = 24): keine IBAN
+        $this->assertFalse(BankHelper::isIBAN("MDCM SFRAJMV GEFQCEO OZDBNR"));
+        $this->assertFalse(BankHelper::validateIBAN("MDCMSFRAJMVGEFQCEOOZDBNR"));
+        $this->assertFalse(BankHelper::isIBAN("DEXY500105175407324931"));
+        $this->assertTrue(BankHelper::isIBAN("GB29 NWBK 6016 1331 9268 19"));
+    }
+
     public function test_check_iban_valid(): void {
         $this->assertTrue(BankHelper::checkIBAN("DE89370400440532013000"));
     }
