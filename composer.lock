@@ -8,16 +8,16 @@
     "packages": [
         {
             "name": "dschuppelius/php-config-toolkit",
-            "version": "v0.5.16.1",
+            "version": "v0.5.16.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DSchuppelius/php-config-toolkit.git",
-                "reference": "c3f14dcb58c1d581b6d1bd4e7a84b949469fa977"
+                "reference": "8ad78602548847d8781a4d4ad6221480199988f4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DSchuppelius/php-config-toolkit/zipball/c3f14dcb58c1d581b6d1bd4e7a84b949469fa977",
-                "reference": "c3f14dcb58c1d581b6d1bd4e7a84b949469fa977",
+                "url": "https://api.github.com/repos/DSchuppelius/php-config-toolkit/zipball/8ad78602548847d8781a4d4ad6221480199988f4",
+                "reference": "8ad78602548847d8781a4d4ad6221480199988f4",
                 "shasum": ""
             },
             "require": {
@@ -53,20 +53,20 @@
                 "issues": "https://github.com/DSchuppelius/php-config-toolkit/issues",
                 "source": "https://github.com/DSchuppelius/php-config-toolkit"
             },
-            "time": "2026-12-07T19:37:52+00:00"
+            "time": "2026-12-17T09:37:57+00:00"
         },
         {
             "name": "dschuppelius/php-error-toolkit",
-            "version": "v2.8.7.1",
+            "version": "v2.8.7.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DSchuppelius/php-error-toolkit.git",
-                "reference": "88fc36eac79dbb30bd79dbbefd6bcb2e1da86cd9"
+                "reference": "093432fdcdd99dfa2a0a579fdb624fe66b6d39a0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/88fc36eac79dbb30bd79dbbefd6bcb2e1da86cd9",
-                "reference": "88fc36eac79dbb30bd79dbbefd6bcb2e1da86cd9",
+                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/093432fdcdd99dfa2a0a579fdb624fe66b6d39a0",
+                "reference": "093432fdcdd99dfa2a0a579fdb624fe66b6d39a0",
                 "shasum": ""
             },
             "require": {
@@ -115,7 +115,7 @@
                 "issues": "https://github.com/DSchuppelius/php-error-toolkit/issues",
                 "source": "https://github.com/DSchuppelius/php-error-toolkit"
             },
-            "time": "2026-12-07T19:37:02+00:00"
+            "time": "2026-12-17T09:36:08+00:00"
         },
         {
             "name": "maxmind-db/reader",
@@ -234,16 +234,16 @@
         },
         {
             "name": "symfony/process",
-            "version": "v7.4.24",
+            "version": "v7.4.27",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/process.git",
-                "reference": "e88ac51768062ad548bf2f900c52231e7e83e475"
+                "reference": "78d3d82468c38702c3ab14afdb5429cf24a5f7c4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/process/zipball/e88ac51768062ad548bf2f900c52231e7e83e475",
-                "reference": "e88ac51768062ad548bf2f900c52231e7e83e475",
+                "url": "https://api.github.com/repos/symfony/process/zipball/78d3d82468c38702c3ab14afdb5429cf24a5f7c4",
+                "reference": "78d3d82468c38702c3ab14afdb5429cf24a5f7c4",
                 "shasum": ""
             },
             "require": {
@@ -275,7 +275,7 @@
             "description": "Executes commands in sub-processes",
             "homepage": "https://symfony.com",
             "support": {
-                "source": "https://github.com/symfony/process/tree/v7.4.24"
+                "source": "https://github.com/symfony/process/tree/v7.4.27"
             },
             "funding": [
                 {
@@ -295,22 +295,22 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-11-23T08:23:51+00:00"
+            "time": "2026-12-15T16:27:27+00:00"
         }
     ],
     "packages-dev": [
         {
             "name": "laravel/pint",
-            "version": "v1.30.4",
+            "version": "v1.30.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/laravel/pint.git",
-                "reference": "a96cb6eee2961905d2fce7207aefb80945bf6b28"
+                "reference": "87ef1ac58a75f35bc233d6e1fd7af0ae2735f5bd"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/laravel/pint/zipball/a96cb6eee2961905d2fce7207aefb80945bf6b28",
-                "reference": "a96cb6eee2961905d2fce7207aefb80945bf6b28",
+                "url": "https://api.github.com/repos/laravel/pint/zipball/87ef1ac58a75f35bc233d6e1fd7af0ae2735f5bd",
+                "reference": "87ef1ac58a75f35bc233d6e1fd7af0ae2735f5bd",
                 "shasum": ""
             },
             "require": {
@@ -321,15 +321,15 @@
                 "php": "^8.2.0"
             },
             "require-dev": {
-                "composer/semver": "^3.4.4",
-                "friendsofphp/php-cs-fixer": "^3.95.18",
-                "illuminate/view": "^12.65.0",
-                "larastan/larastan": "^3.10.0",
+                "composer/semver": "^3.6.1",
+                "friendsofphp/php-cs-fixer": "^3.95.33",
+                "illuminate/view": "^12.77.0",
+                "larastan/larastan": "^3.16.0",
                 "laravel-zero/framework": "^12.1.0",
-                "laravel/agent-detector": "^2.0.2",
-                "laravel/prompts": "^0.3.22",
-                "mockery/mockery": "^1.6.12",
-                "nunomaduro/termwind": "^2.4.0",
+                "laravel/agent-detector": "^2.0.5",
+                "laravel/prompts": "^0.3.29",
+                "mockery/mockery": "^1.6.15",
+                "nunomaduro/termwind": "^2.4.1",
                 "pestphp/pest": "^3.8.7"
             },
             "bin": [
@@ -367,7 +367,7 @@
                 "issues": "https://github.com/laravel/pint/issues",
                 "source": "https://github.com/laravel/pint"
             },
-            "time": "2026-08-05T16:47:22+00:00"
+            "time": "2026-12-14T18:03:27+00:00"
         },
         {
             "name": "myclabs/deep-copy",
