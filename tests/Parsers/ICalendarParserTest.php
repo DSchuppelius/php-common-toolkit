@@ -114,6 +114,31 @@ class ICalendarParserTest extends BaseTestCase {
         $this->assertSame(['2026-01-30', '2026-02-02', '2026-02-04'], $fmt(RecurrenceRule::fromString('FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3')->occurrences($start, $end)));
     }
 
+    public function test_reads_itip_method_and_sequence(): void {
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//DE\r\nMETHOD:cancel\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nTZNAME:CET\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+            . "BEGIN:VEVENT\r\nUID:meeting-1\r\nSEQUENCE:3\r\nSTATUS:CANCELLED\r\nORGANIZER;CN=Erika Muster:mailto:erika@example.test\r\n"
+            . "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=OPT-PARTICIPANT:mailto:max@example.test\r\nDTSTART:20270510T080000Z\r\n"
+            . "BEGIN:VALARM\r\nACTION:DISPLAY\r\nSEQUENCE:9\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $document = ICalendarParser::fromString($ics);
+        $event = $document->getEvents()[0];
+
+        $this->assertSame('CANCEL', $document->getMethod());
+        $this->assertSame('-//Test//DE', $document->getCalendarProperty('prodid')?->getValue());
+        // Eigenschaften verschachtelter Komponenten gehören weder zum Kalender noch zum Termin.
+        $this->assertNull($document->getCalendarProperty('TZNAME'));
+        $this->assertSame(3, $event->getSequence());
+        $this->assertSame('erika@example.test', $event->getOrganizer());
+        $this->assertSame('ACCEPTED', $event->getProperty('ATTENDEE')?->getParameter('PARTSTAT'));
+    }
+
+    public function test_plain_calendar_has_no_method_and_sequence_defaults_to_zero(): void {
+        $document = ICalendarParser::fromString($this->ics("BEGIN:VEVENT\r\nUID:a\r\nSEQUENCE:x1\r\nDTSTART:20270510T080000Z\r\nEND:VEVENT\r\n"));
+
+        $this->assertNull($document->getMethod());
+        $this->assertSame(0, $document->getEvents()[0]->getSequence());
+        $this->assertNull((new Document([]))->getMethod());
+    }
+
     public function test_rejects_data_without_calendar(): void {
         $this->expectException(RuntimeException::class);
         ICalendarParser::fromString("BEGIN:VEVENT\nUID:x\nEND:VEVENT\n");

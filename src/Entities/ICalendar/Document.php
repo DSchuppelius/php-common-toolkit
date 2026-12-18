@@ -17,12 +17,37 @@ use DateTimeZone;
 use Throwable;
 
 /**
- * Parsed iCalendar document: its VEVENTs, grouped into series by UID, and the
- * expansion of a series within a window.
+ * Parsed iCalendar document: its VEVENTs, grouped into series by UID, the
+ * expansion of a series within a window, and the properties of the VCALENDAR
+ * itself (such as the iTIP METHOD).
  */
 final class Document {
-    /** @param list<Event> $events */
-    public function __construct(private readonly array $events) {}
+    /**
+     * @param list<Event> $events
+     * @param list<Property> $calendarProperties properties of the VCALENDAR component itself
+     */
+    public function __construct(private readonly array $events, private readonly array $calendarProperties = []) {}
+
+    /** @return list<Property> */
+    public function getCalendarProperties(string $name): array {
+        $name = strtoupper($name);
+
+        return array_values(array_filter($this->calendarProperties, static fn (Property $p): bool => $p->getName() === $name));
+    }
+
+    public function getCalendarProperty(string $name): ?Property {
+        return $this->getCalendarProperties($name)[0] ?? null;
+    }
+
+    /**
+     * iTIP method (RFC 5546) in upper case, e.g. REQUEST, REPLY or CANCEL;
+     * null for a plain calendar without scheduling semantics.
+     */
+    public function getMethod(): ?string {
+        $method = strtoupper(trim($this->getCalendarProperty('METHOD')?->getValue() ?? ''));
+
+        return $method === '' ? null : $method;
+    }
 
     /** @return list<Event> */
     public function getEvents(): array {

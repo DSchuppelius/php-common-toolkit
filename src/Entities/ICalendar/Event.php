@@ -52,6 +52,13 @@ final class Event {
         return $this->getText('UID') ?? '';
     }
 
+    /** Revision of the event (SEQUENCE); 0 when missing or not a non-negative integer. */
+    public function getSequence(): int {
+        $value = $this->getText('SEQUENCE') ?? '';
+
+        return ctype_digit($value) ? (int) $value : 0;
+    }
+
     public function getSummary(): string {
         return $this->getText('SUMMARY') ?? '';
     }

@@ -20,7 +20,8 @@ use RuntimeException;
 /**
  * Parser for iCalendar data (RFC 5545), forgiving like typical calendar
  * exports: folded lines are unfolded, malformed content lines are skipped,
- * only VEVENTs are collected (nested components such as VALARM are ignored).
+ * VEVENTs and the properties of the VCALENDAR itself are collected (nested
+ * components such as VALARM or VTIMEZONE are ignored).
  */
 final class ICalendarParser {
     use ErrorLog;
@@ -31,6 +32,7 @@ final class ICalendarParser {
         $lines = preg_split('/\r\n|\r|\n/', preg_replace('/\r?\n[ \t]/', '', $data) ?? $data) ?: [];
 
         $events = [];
+        $calendarProperties = [];
         $stack = [];
         $properties = [];
         $seenCalendar = false;
@@ -63,13 +65,15 @@ final class ICalendarParser {
             }
             if (end($stack) === 'VEVENT') {
                 $properties[] = $property;
+            } elseif ($stack === ['VCALENDAR']) {
+                $calendarProperties[] = $property;
             }
         }
         if (!$seenCalendar) {
             self::logErrorAndThrow(RuntimeException::class, 'No VCALENDAR found in iCalendar data.');
         }
 
-        return new Document($events);
+        return new Document($events, $calendarProperties);
     }
 
     public static function fromFile(string $path): Document {
