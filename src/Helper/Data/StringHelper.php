@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace CommonToolkit\Helper\Data;
 
 use CommonToolkit\Enums\{CaseType, CountryCode, SearchMode};
+use CommonToolkit\Helper\Data\HTML\HTMLSanitizer;
 use CommonToolkit\Helper\Shell\ShellChardet;
 use DateTimeImmutable;
 use ERRORToolkit\Traits\ErrorLog;
@@ -3105,21 +3106,37 @@ class StringHelper {
      * die Zeilenstruktur erhalten. Reiner Text ohne Tags verliert seine
      * Zeilenumbrüche (HTML-Semantik) — nur HTML übergeben.
      *
+     * Mit $linkTargets steht hinter einem Link sein Ziel in Klammern („Seite
+     * (https://…)“); ohne Linktext steht nur das Ziel, gleicht der Text dem
+     * Ziel oder dem href, steht er nur einmal da. Ausgegeben werden nur Ziele
+     * mit `http`, `https` oder `mailto` ({@see HTMLSanitizer::allowsHref()}),
+     * `mailto:` ohne Schema und percent-dekodiert. Mit
+     * $blankLineBetweenParagraphs folgt auf einen Absatz (`</p>`) eine
+     * Leerzeile; im Listenpunkt trennt er nur Zeilen.
+     *
      * Die Laufzeit wächst linear mit der Eingabe, auch bei nicht geschlossenen
      * `<style>`/`<script>`-Blöcken, Kommentaren oder Tags ohne `>` (bis 2.17.0
      * quadratisch: 1 MB ungeschlossener `<style>`-Tags brauchte über eine Minute).
      *
      * @param string|null $html Das HTML (null wird als leerer String behandelt).
+     * @param bool $linkTargets Linkziele in Klammern hinter den Linktext setzen.
+     * @param bool $blankLineBetweenParagraphs Absätze durch eine Leerzeile trennen.
      * @return string Der Text mit Zeilenumbrüchen.
      * @see stripHtml() Für einzeiligen Text ohne Zeilenstruktur.
      */
-    public static function htmlToText(?string $html): string {
+    public static function htmlToText(?string $html, bool $linkTargets = false, bool $blankLineBetweenParagraphs = false): string {
         if (self::isNullOrEmpty($html)) {
             return '';
         }
         $html = self::removeHtmlBlocks($html, ['script', 'style', 'head', 'title', 'template']);
         $html = self::removeHtmlComments($html);
+        if ($linkTargets) {
+            $html = self::appendHtmlLinkTargets($html);
+        }
         $html = preg_replace('/[\r\n\t\f]+/', ' ', $html) ?? $html;
+        if ($blankLineBetweenParagraphs) {
+            $html = self::replaceHtmlParagraphEnds($html);
+        }
         $html = self::replaceHtmlOpeningTags($html, ['li'], "\n- ");
         $html = self::replaceHtmlOpeningTags($html, ['br', 'hr'], "\n");
         $html = preg_replace('#</(p|div|h[1-6]|tr|table|ul|ol|blockquote|pre|section|article|header|footer|address|dd|dt|figure|figcaption|caption|form|fieldset|legend)\s*>#i', "\n", $html) ?? $html;
@@ -3190,6 +3207,223 @@ class StringHelper {
         }
 
         return $out . substr($html, $copyFrom);
+    }
+
+    /**
+     * Setzt hinter den Inhalt jedes Links mit erlaubtem Ziel „ (Ziel)“ bzw.
+     * bei leerem Linktext das Ziel. Der Link endet am nächsten `</a>` oder am
+     * nächsten `<a` (wie im Browser, Links schachteln nicht); die Tags selbst
+     * entfernt später strip_tags(). Linear: Tags und Linkinhalte werden je
+     * einmal gelesen, ein Tag ohne Ende beendet die Suche.
+     */
+    private static function appendHtmlLinkTargets(string $html): string {
+        $lower = strtolower($html);
+        $length = strlen($html);
+        $nextOpen = self::htmlTagFinder($lower, '<a');
+        $nextClose = self::htmlTagFinder($lower, '</a');
+
+        $out = '';
+        $copyFrom = 0;
+        $position = 0;
+        while (($start = $nextOpen($position)) !== false) {
+            if (($lower[$start + 2] ?? '') === '>') {
+                $position = $start + 3; // <a> ohne Attribute
+                continue;
+            }
+            $tag = self::parseHtmlTagAttributes($html, $start + 2, ['href']);
+            if ($tag === null) {
+                break; // Tag ohne Ende: dahinter beginnt kein Link mehr
+            }
+            $contentStart = $position = $tag[0] + 1;
+            if (!isset($tag[1]['href'])) {
+                continue;
+            }
+            // Wie der URL-Parser des Browsers: Rand-Leerraum weg, Tabs und Umbrüche im Ziel ebenso.
+            $href = str_replace(["\t", "\n", "\r"], '', trim(self::htmlEntitiesToText($tag[1]['href']), "\x00..\x20"));
+            if (!HTMLSanitizer::allowsHref($href, ['http', 'https', 'mailto'])) {
+                continue;
+            }
+            $contentEnd = $length;
+            foreach ([$nextClose($contentStart), $nextOpen($contentStart)] as $end) {
+                if ($end !== false && $end < $contentEnd) {
+                    $contentEnd = $end;
+                }
+            }
+            $position = $contentEnd;
+            $target = strncasecmp($href, 'mailto:', 7) === 0
+                ? trim(preg_replace('/[\x00-\x1F\x7F]+/', ' ', rawurldecode(substr($href, 7))) ?? '')
+                : $href;
+
+            $label = strip_tags(substr($html, $contentStart, $contentEnd - $contentStart));
+            $label = trim(preg_replace('/\s+/', ' ', str_replace("\u{00A0}", ' ', self::htmlEntitiesToText($label))) ?? '');
+            $suffix = match (true) {
+                $label === '' => $target,
+                $label === $target || $label === $href => '',
+                default => ' (' . $target . ')',
+            };
+
+            $out .= substr($html, $copyFrom, $contentEnd - $copyFrom) . htmlspecialchars($suffix, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $copyFrom = $contentEnd;
+        }
+
+        return $out . substr($html, $copyFrom);
+    }
+
+    /**
+     * Liest die Attribute eines Tags ab $offset (hinter dem Namen) bis zum
+     * schließenden `>`; ein `>` in einem Wert in Anführungszeichen beendet den
+     * Tag nicht. Namen klein, das erste Vorkommen gilt, Werte roh.
+     *
+     * @param list<string> $names Gesuchte Attribute (klein); andere werden nur überlesen.
+     * @return array{0: int, 1: array<string, string>}|null Position des `>` und Attribute; null ohne Tag-Ende.
+     */
+    private static function parseHtmlTagAttributes(string $html, int $offset, array $names): ?array {
+        $length = strlen($html);
+        $attributes = [];
+        $i = $offset;
+        while (true) {
+            $i += strspn($html, " \t\n\r\f/", $i);
+            if ($i >= $length) {
+                return null;
+            }
+            if ($html[$i] === '>') {
+                return [$i, $attributes];
+            }
+            // Ein `=` am Namensanfang gehört zum Namen (HTML5).
+            $nameLength = strcspn($html, " \t\n\r\f/>=", $i + 1) + 1;
+            $name = strtolower(substr($html, $i, $nameLength));
+            $i += $nameLength;
+            $i += strspn($html, " \t\n\r\f", $i);
+            $value = '';
+            if ($i < $length && $html[$i] === '=') {
+                $i++;
+                $i += strspn($html, " \t\n\r\f", $i);
+                if ($i >= $length) {
+                    return null;
+                }
+                $quote = $html[$i];
+                if ($quote === '"' || $quote === "'") {
+                    $close = strpos($html, $quote, $i + 1);
+                    if ($close === false) {
+                        return null;
+                    }
+                    $value = substr($html, $i + 1, $close - $i - 1);
+                    $i = $close + 1;
+                } else {
+                    $valueLength = strcspn($html, " \t\n\r\f>", $i);
+                    $value = substr($html, $i, $valueLength);
+                    $i += $valueLength;
+                }
+            }
+            if (in_array($name, $names, true)) {
+                $attributes[$name] ??= $value;
+            }
+        }
+    }
+
+    /**
+     * Ersetzt `</p>` durch eine Leerzeile; im Listenpunkt durch einen
+     * Zeilenumbruch, am Ende des Punkts (vor `li`, `ul`, `ol`) durch nichts,
+     * sonst stünde zwischen den Punkten eine Leerzeile. Linear.
+     */
+    private static function replaceHtmlParagraphEnds(string $html): string {
+        $lower = strtolower($html);
+        $length = strlen($lower);
+        $nextGt = self::forwardFinder($lower, '>');
+        /** @var list<bool> $lists je offene Liste: ob ein Punkt offen ist */
+        $lists = [];
+        $openItems = 0;
+
+        $out = '';
+        $copyFrom = 0;
+        $position = 0;
+        while (($lt = strpos($lower, '<', $position)) !== false) {
+            $position = $lt + 1;
+            $closing = ($lower[$lt + 1] ?? '') === '/';
+            $first = $lower[$lt + ($closing ? 2 : 1)] ?? '';
+            if ($first !== 'p' && $first !== 'l' && $first !== 'u' && $first !== 'o') {
+                continue;
+            }
+            $name = self::htmlTagNameAt($lower, $lt + ($closing ? 2 : 1), ['p', 'li', 'ul', 'ol']);
+            if ($name === null) {
+                continue;
+            }
+            if ($name === 'p') {
+                if (!$closing) {
+                    continue;
+                }
+                $gt = $nextGt($lt + 3);
+                if ($gt === false) {
+                    break;
+                }
+                $replacement = "\n\n";
+                if ($openItems > 0) {
+                    $next = $gt + 1 + strspn($lower, " \t\n\r\f", $gt + 1);
+                    $endsItem = $next >= $length
+                        || ($lower[$next] === '<' && self::htmlTagNameAt($lower, $next + (($lower[$next + 1] ?? '') === '/' ? 2 : 1), ['li', 'ul', 'ol']) !== null);
+                    $replacement = $endsItem ? '' : "\n";
+                }
+                $out .= substr($html, $copyFrom, $lt - $copyFrom) . $replacement;
+                $copyFrom = $position = $gt + 1;
+                continue;
+            }
+
+            $top = array_key_last($lists);
+            if ($name === 'li') {
+                if ($closing) {
+                    if ($top !== null && $lists[$top]) {
+                        $lists[$top] = false;
+                        $openItems--;
+                    }
+                    continue;
+                }
+                if ($top === null) {
+                    $lists[] = false; // Punkt ohne Liste
+                    $top = 0;
+                }
+                if (!$lists[$top]) {
+                    $lists[$top] = true;
+                    $openItems++;
+                }
+            } elseif ($closing) {
+                if ($top !== null && array_pop($lists)) {
+                    $openItems--;
+                }
+            } else {
+                $lists[] = false;
+            }
+        }
+
+        return $out . substr($html, $copyFrom);
+    }
+
+    /**
+     * Wie {@see forwardFinder()}, aber nur Fundstellen, auf die kein ASCII-
+     * Wortzeichen folgt (`<a`, nicht `<abbr`).
+     *
+     * @return \Closure(int): (int|false)
+     */
+    private static function htmlTagFinder(string $lower, string $prefix): \Closure {
+        $from = -1;
+        $found = false;
+
+        return static function (int $offset) use ($lower, $prefix, &$from, &$found): int|false {
+            if ($from === -1 || $offset < $from || ($found !== false && $found < $offset)) {
+                $from = $offset;
+                $found = false;
+                $search = $offset;
+                while (($candidate = strpos($lower, $prefix, min($search, strlen($lower)))) !== false) {
+                    $after = $candidate + strlen($prefix);
+                    if ($after >= strlen($lower) || !self::isAsciiWordByte($lower[$after])) {
+                        $found = $candidate;
+                        break;
+                    }
+                    $search = $candidate + 1;
+                }
+            }
+
+            return $found;
+        };
     }
 
     /** Entfernt `<!-- … -->`; ein offener Kommentar bleibt stehen (wie `#<!--.*?-->#s`), linear. */

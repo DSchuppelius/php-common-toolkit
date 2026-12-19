@@ -197,7 +197,7 @@ final class EmlMessageParser {
 
     private function readTopLevel(string $bytes): Message {
         $start = str_starts_with($bytes, "\xEF\xBB\xBF") ? 3 : 0;
-        // mbox-Trennzeile ("From absender datum") vor den Kopfzeilen überspringen.
+        // mbox-Trennzeile ("From absender datum") vor den Kopfzeilen überspringen; mehrere Nachrichten trennt der MboxReader.
         if (substr_compare($bytes, 'From ', $start, 5) === 0) {
             $lineEnd = strpos($bytes, "\n", $start);
             $start = $lineEnd === false ? strlen($bytes) : $lineEnd + 1;

@@ -17,9 +17,10 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **Bundesbank Data**: Auto-downloading BLZ/BIC data with expiry tracking
 - **Identifier & URL Checks**: `StringHelper::isUuid()`, `WebLinkHelper::isAbsoluteIri()` and `::origin()` for IRI/URL validation
 - **Fuzzy Matching**: `StringHelper::similarity()` returns a normalised similarity score for two strings
-- **HTML to Text**: `StringHelper::htmlToText()` turns HTML (mail bodies, OneNote pages) into readable text — paragraphs, `<br>`, table rows and list items become lines (`- ` bullets), scripts, styles and comments are dropped, entities are decoded; `::stripHtml()` remains the single-line variant
+- **HTML to Text**: `StringHelper::htmlToText()` turns HTML (mail bodies, OneNote pages) into readable text — paragraphs, `<br>`, table rows and list items become lines (`- ` bullets), scripts, styles and comments are dropped, entities are decoded; `::stripHtml()` remains the single-line variant; optional link targets (`Text (https://…)`, only http/https/mailto) and blank lines between paragraphs
+- **HTML Sanitizer**: `HTMLSanitizer` rebuilds untrusted HTML from an immutable allowlist (`HTMLSanitizerPolicy`, preset `richText()`), checks link targets (`HTMLSanitizer::allowsHref()`), enforces byte/tag/depth limits and gives the same safety on `Dom\HTMLDocument` (PHP ≥ 8.4) and libxml2
 - **Person Names**: `PersonNameHelper::split()` breaks a free-text name into salutation (`mr`/`ms`, German, English, French, Spanish, Italian), academic title, first name, middle names and last name (particles such as von/van/de start the last name, "Last, First" is recognised); `::splitSalutation()` separates a salutation line such as "Herr Dr."; `::join()` reassembles a name without the salutation
-- **iCalendar**: `ICalendarParser` reads `.ics` data (folding, escapes, TZID incl. Windows names, all-day, DURATION); `Document::expand()` resolves series (RRULE DAILY/WEEKLY/MONTHLY/YEARLY with BYDAY/BYMONTHDAY/BYMONTH/BYSETPOS, EXDATE, RECURRENCE-ID); `Document::getMethod()` gives the iTIP method (REQUEST, REPLY, CANCEL …) and `Event::getSequence()` the revision for scheduling messages
+- **iCalendar**: `ICalendarParser` reads `.ics` data (folding, escapes, TZID incl. Windows names, all-day, DURATION); `Document::expand()` resolves series (RRULE DAILY/WEEKLY/MONTHLY/YEARLY with BYDAY/BYMONTHDAY/BYMONTH/BYSETPOS, EXDATE, RECURRENCE-ID); `Document::getMethod()` gives the iTIP method (REQUEST, REPLY, CANCEL …) and `Event::getSequence()` the revision for scheduling messages; `Document::getTodos()` gives the VTODOs (due, completion, progress, priority, class, RELATED-TO) with the same date rules
 - **Creditor Reference (ISO 11649)**: `CreditorReferenceHelper::create()` / `::isValid()` / `::format()` / `::extract()` — build RF references from an identifier, check MOD 97-10 digits, print in groups of four and find them in remittance text
 - **Check Digits (ISO/IEC 7064 MOD 97-10)**: `CheckDigitHelper::mod97CheckDigits()` / `::isValidMod97()` / `::mod97Remainder()` — the arithmetic behind IBAN, RF reference, SEPA creditor identifier, LEI and Leitweg-ID (letters A = 10 … Z = 35, either case); the format helpers above use it
 - **CEF (SIEM)**: `CEFGenerator::line()` writes Common Event Format lines with header and extension escaping
@@ -29,6 +30,7 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **EPC QR (Girocode)**: `EpcQrBuilder` writes the payload, `EpcQrParser::parse()` / `::tryParse()` reads it back (EPC069-12 version 001/002, charsets 1–8 converted to UTF-8, the builder's limits, IBAN check digits reported via `isIbanValid()`, amount as decimal string)
 - **Outlook .msg**: `OutlookMessageParser` reads MS-OXMSG messages in pure PHP into a format-neutral `Entities\Mail\Message` (sender with SMTP preference, To/Cc/Bcc, date, Message-ID, headers, text and HTML body, attachments, embedded messages), with limits for file size, attachment count/bytes and nesting depth; `CompoundFileReader` is the underlying MS-CFB reader (also for other OLE2 containers)
 - **Internet mail .eml**: `EmlMessageParser` reads RFC 5322/MIME messages in pure PHP (no ext-imap) into the same `Entities\Mail\Message` (RFC 2047 headers, RFC 2231 parameters, base64/quoted-printable, charsets, embedded `message/rfc822`), linear in the input and with limits for file size, attachments, nesting depth and MIME structure; `assertStructure()` is the cheap check for uploads
+- **mbox**: `MboxReader` splits mbox files (mboxrd quoting, LF/CRLF) into raw messages for the `EmlMessageParser`, streaming from file, stream or string as a generator, with limits for message size (skipped and reported) and message count
 
 ---
 
@@ -43,7 +45,7 @@ src/
 ├── Exceptions/         # Exceptions (Parsers)
 ├── Generators/         # Document generators (CEF, CSV, XLSX, XML)
 ├── Helper/             # Utility classes (Data, FileSystem, Geo, Media, Office, Shell, Java, Platform)
-├── Parsers/            # Document parsers (Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, Payment/EPC QR, XLSX, XML)
+├── Parsers/            # Document parsers (Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, mbox, Payment/EPC QR, XLSX, XML)
 ├── PHPStan/            # PHPStan rule: processes only via Shell
 ├── Traits/             # Reusable traits
 └── ValueObjects/       # Typed value objects (Gtin, IpAddress, ByteSize, Duration, ...)
@@ -217,7 +219,56 @@ foreach ($document->getSeries() as $series) {
         $occurrence->getEvent()->getSummary();   // override (RECURRENCE-ID) if present
     }
 }
+
+foreach ($document->getTodos() as $todo) {      // VTODO, gleiche Datumsregeln wie VEVENT
+    $todo->getDue($zone);                        // DUE, sonst DTSTART + DURATION
+    $todo->dueHasTime();                         // false bei VALUE=DATE
+    $todo->isCompleted();                        // STATUS:COMPLETED, ohne STATUS ein COMPLETED-Wert
+    $todo->getCompleted();                       // UTC
+    $todo->getPercentComplete();                 // 0–100 oder null
+    $todo->getPriority();                        // 1 höchste … 9 niedrigste, 0 = nicht festgelegt
+    $todo->getClassification();                  // PUBLIC/PRIVATE/CONFIDENTIAL oder null
+    $todo->getRelatedTo();                       // UIDs der Eltern (RELTYPE=PARENT)
+}
 ```
+
+`Event` und `Todo` erben von `Component` (UID, SUMMARY, DESCRIPTION, DTSTART, STATUS, PRIORITY, CLASS,
+CATEGORIES, RELATED-TO, CREATED, LAST-MODIFIED, SEQUENCE, RRULE, EXDATE, RECURRENCE-ID und die Datumslogik).
+Verschachtelte Komponenten wie VALARM bleiben außen vor. Outlook selbst exportiert kein VTODO
+([MS-STANOICAL V0055](https://learn.microsoft.com/en-us/openspecs/exchange_standards/ms-stanoical/950b6393-abca-4678-a3ce-4bdc4c5a8974));
+Aufgaben aus Outlook kommen über Werkzeuge wie Outlook CalDav Synchronizer (DTSTART als Datum, DUE um 23:59:59
+mit Windows-Zonennamen, COMPLETED in UTC, PRIORITY 1/5/9).
+
+### mbox-Dateien
+
+```php
+use CommonToolkit\Parsers\{EmlMessageParser, MboxReader};
+
+foreach (MboxReader::fromFile('archiv.mbox') as $entry) {   // oder ::fromStream($handle) / ::fromString($bytes)
+    if ($entry->isSkipped()) {
+        // größer als maxMessageBytes: getNumber(), getOffset() und getSize() melden
+        continue;
+    }
+    $message = EmlMessageParser::fromString((string) $entry->getRaw(), documentName: 'archiv.mbox#' . $entry->getNumber());
+    $entry->getEnvelopeSender();   // erstes Wort der Trennzeile, null bei "-" (Thunderbird)
+    $entry->getEnvelopeDate();     // Datum der Trennzeile in UTC, null wenn nicht lesbar
+}
+```
+
+Der Leser streamt (Stücke von höchstens 64 KiB, im Speicher nur die laufende Nachricht). Trennzeile ist eine
+Zeile, die mit „From“ und einem Leerzeichen beginnt, am Dateianfang oder nach einer Leerzeile; diese Leerzeile
+fehlt im Rohtext. Quoting nach mboxrd: Am Zeilenanfang vor „From“ und Leerzeichen fällt ein `>` weg (`>>From`
+wird `>From`). Thunderbird schreibt seit Version 122 so
+([Bug 1719121](https://bugzilla.mozilla.org/show_bug.cgi?id=1719121)); bei mboxo-Dateien (mutt, Pythons
+`mailbox`, ältere Thunderbird-Versionen) verliert nur eine Zeile, die schon im Original mit `>From` begann, ein
+Zeichen. `Content-Length` (mboxcl/mboxcl2, etwa Dovecot) wird bewusst nicht ausgewertet, weil die Kopfzeile vom
+Absender stammt. LF und CRLF bleiben erhalten.
+
+Grenzen (Parameter mit Vorgabe): `maxMessageBytes` 50 MiB — größere Nachrichten kommen ohne Rohtext
+(`isSkipped()`) und mit Warnung im Log; `maxMessages` 100 000 — darüber wirft der Leser
+`DocumentLimitExceededException` (`entries`), nachdem die ersten Nachrichten geliefert sind. Eine Eingabe, die
+nicht mit einer Trennzeile beginnt, wirft `MalformedDocumentException`. Meldungen nennen nur Nummer und
+Byte-Position.
 
 ### EPC-QR lesen (Girocode)
 
@@ -773,6 +824,24 @@ This project is licensed under the **MIT License**.
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.21.0 — HTML-Sanitizer, Linkziele im Text, mbox und VTODO
+
+- Neu: `Helper\Data\HTML\HTMLSanitizer` mit `HTMLSanitizerPolicy` (unveränderlich, Voreinstellung
+  `richText()`: p, br, strong, em, u, ul, ol, li, a[href] mit https/mailto). Die Ausgabe wird aus der Positivliste
+  neu aufgebaut; Grenzen werfen `DocumentLimitExceededException`. Ab PHP 8.4 liest der HTML5-Parser, davor
+  libxml2; die Sicherheit hängt nicht am Parser.
+- `StringHelper::htmlToText()` mit den optionalen Parametern `$linkTargets` und `$blankLineBetweenParagraphs`;
+  ohne sie bleibt das Verhalten gleich.
+- Neu: `Parsers\MboxReader` und `Entities\Mail\MboxEntry` (siehe „mbox-Dateien“).
+- `ICalendarParser` liest VTODO (`Document::getTodos()`, `Entities\ICalendar\Todo`); `Event` und `Todo` teilen
+  die Basis `Component`, `Event` behält seine API.
+- `ZipFile` nennt Einträge in Log- und Exception-Meldungen nur noch mit ihrer Nummer, nie mit dem Namen aus dem
+  Archiv; Namen können Betreffzeilen oder Personendaten tragen.
+
+### 2.20.0 — iTIP-Methode und SEQUENCE
+
+- `Document::getMethod()`, `getCalendarProperty()`, `getCalendarProperties()` und `Event::getSequence()`.
 
 ### 2.19.0 — Internet-Nachrichten (.eml) lesen
 

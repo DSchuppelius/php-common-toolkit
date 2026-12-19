@@ -18,15 +18,16 @@ use Throwable;
 
 /**
  * Parsed iCalendar document: its VEVENTs, grouped into series by UID, the
- * expansion of a series within a window, and the properties of the VCALENDAR
- * itself (such as the iTIP METHOD).
+ * expansion of a series within a window, its VTODOs, and the properties of the
+ * VCALENDAR itself (such as the iTIP METHOD).
  */
 final class Document {
     /**
      * @param list<Event> $events
      * @param list<Property> $calendarProperties properties of the VCALENDAR component itself
+     * @param list<Todo> $todos
      */
-    public function __construct(private readonly array $events, private readonly array $calendarProperties = []) {}
+    public function __construct(private readonly array $events, private readonly array $calendarProperties = [], private readonly array $todos = []) {}
 
     /** @return list<Property> */
     public function getCalendarProperties(string $name): array {
@@ -52,6 +53,11 @@ final class Document {
     /** @return list<Event> */
     public function getEvents(): array {
         return $this->events;
+    }
+
+    /** @return list<Todo> Aufgaben (VTODO) in der Reihenfolge der Datei */
+    public function getTodos(): array {
+        return $this->todos;
     }
 
     /**

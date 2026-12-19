@@ -69,6 +69,135 @@ class StringHelperHtmlToTextTest extends BaseTestCase {
     }
 
     // ------------------------------------------------------------------
+    // Linkziele und Absätze als Leerzeile (2.21.0)
+    // ------------------------------------------------------------------
+
+    public function test_without_options_links_and_paragraphs_stay_as_before(): void {
+        $html = '<p>Siehe <a href="https://example.test/x">Seite</a></p><p>Zwei</p>';
+
+        $this->assertSame("Siehe Seite\nZwei", StringHelper::htmlToText($html));
+    }
+
+    public function test_link_targets_follow_the_link_text(): void {
+        $html = '<p>Siehe <a href="https://example.test/x?a=1&amp;b=2" title="t">Seite</a> oder <a href="mailto:info@example.test">Mail</a>.</p>';
+
+        $this->assertSame('Siehe Seite (https://example.test/x?a=1&b=2) oder Mail (info@example.test).', StringHelper::htmlToText($html, linkTargets: true));
+    }
+
+    public function test_empty_link_text_shows_only_the_target(): void {
+        $this->assertSame('Logo: https://example.test/', StringHelper::htmlToText('Logo: <a href="https://example.test/"><img src="x.png"></a>', true));
+        $this->assertSame('info@example.test', StringHelper::htmlToText('<a href="mailto:info@example.test"> </a>', true));
+    }
+
+    public function test_link_text_equal_to_target_or_href_stands_once(): void {
+        $this->assertSame('https://example.test/x', StringHelper::htmlToText('<a href="https://example.test/x">https://example.test/x</a>', true));
+        $this->assertSame('info@example.test', StringHelper::htmlToText('<a href="mailto:info@example.test">info@example.test</a>', true));
+        $this->assertSame('mailto:info@example.test', StringHelper::htmlToText('<a href="mailto:info@example.test">mailto:info@example.test</a>', true));
+        $this->assertSame('https://example.test/a b', StringHelper::htmlToText('<a href="https://example.test/a b">https://example.test/a b</a>', true), 'Ungültiges Ziel: nur der Text');
+    }
+
+    public function test_mailto_targets_lose_their_scheme_and_are_percent_decoded(): void {
+        $html = '<a href="MAILTO:max.muster%40example.test?subject=Hallo%20Welt">schreiben</a>';
+
+        $this->assertSame('schreiben (max.muster@example.test?subject=Hallo Welt)', StringHelper::htmlToText($html, true));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function linkTargetsNeverShownProvider(): array {
+        return [
+            'javascript' => ['javascript:alert(1)'],
+            'javascript groß mit Tab-Entity' => ['JAVA&#x09;SCRIPT:alert(1)'],
+            'javascript benannt' => ['javascript&colon;alert(1)'],
+            'data' => ['data:text/html;base64,PHNjcmlwdD4='],
+            'vbscript' => ['vbscript:msgbox(1)'],
+            'ftp' => ['ftp://example.test/datei'],
+            'tel' => ['tel:+4930123'],
+            'relativ' => ['/intern'],
+            'Anker' => ['#oben'],
+            'https ohne Host' => ['https:///pfad'],
+            'mailto ohne Adresse' => ['mailto:?subject=x'],
+        ];
+    }
+
+    #[DataProvider('linkTargetsNeverShownProvider')]
+    public function test_only_http_https_and_mailto_targets_are_shown(string $href): void {
+        $this->assertSame('vor Text nach', StringHelper::htmlToText('<p>vor <a href="' . $href . '">Text</a> nach</p>', true));
+    }
+
+    public function test_http_targets_are_shown_and_whitespace_in_the_target_is_dropped_like_in_a_browser(): void {
+        $this->assertSame('Seite (http://example.test/)', StringHelper::htmlToText('<a href="http://example.test/">Seite</a>', true));
+        $this->assertSame('Seite (https://example.test/lang)', StringHelper::htmlToText("<a href=\" https://example.test/la\nng \">Seite</a>", true));
+    }
+
+    public function test_link_markup_variants(): void {
+        $this->assertSame('Seite (https://example.test/)', StringHelper::htmlToText("<A HREF='https://example.test/'>Seite</A >", true));
+        $this->assertSame('Seite (https://example.test/)', StringHelper::htmlToText('<a href=https://example.test/ class=x>Seite</a>', true));
+        $this->assertSame('Seite (https://example.test/)', StringHelper::htmlToText('<a title="a > b" href="https://example.test/">Seite</a>', true));
+        $this->assertSame('Seite', StringHelper::htmlToText('<a data-href="https://example.test/">Seite</a>', true));
+        $this->assertSame('kurz Seite (https://example.test/)', StringHelper::htmlToText('<abbr title="x">kurz</abbr> <a href="https://example.test/">Seite</a>', true));
+        $this->assertSame('ohne Ende (https://example.test/)', StringHelper::htmlToText('<a href="https://example.test/">ohne Ende', true));
+        // Links schachteln nicht: der zweite beendet den ersten.
+        $this->assertSame('a (https://eins.example.test/)b (https://zwei.example.test/)c', StringHelper::htmlToText('<a href="https://eins.example.test/">a<a href="https://zwei.example.test/">b</a>c</a>', true));
+    }
+
+    public function test_link_target_with_markup_characters_stays_text(): void {
+        $this->assertSame('x (https://example.test/?q=<b>&lt;)', StringHelper::htmlToText('<a href="https://example.test/?q=&lt;b&gt;&amp;lt;">x</a>', true));
+    }
+
+    public function test_paragraphs_are_separated_by_a_blank_line(): void {
+        $html = '<p>Hallo,</p><p>zweiter Absatz<br>mit Umbruch.</p><div>Gruß</div>';
+
+        $this->assertSame("Hallo,\n\nzweiter Absatz\nmit Umbruch.\n\nGruß", StringHelper::htmlToText($html, blankLineBetweenParagraphs: true));
+    }
+
+    public function test_paragraphs_inside_list_items_separate_only_lines(): void {
+        $html = '<p>Intro</p><ul><li><p>a</p></li><li><p>b1</p> <p>b2</p></li><li><p>c</p><ol><li><p>c1</p></li></ol>c2</li></ul><p>Ende</p>';
+
+        $this->assertSame("Intro\n\n- a\n- b1\nb2\n- c\n- c1\nc2\nEnde", StringHelper::htmlToText($html, false, true));
+    }
+
+    public function test_list_items_without_end_tags_still_count_as_items(): void {
+        $this->assertSame("- a\n- b\nnach", StringHelper::htmlToText('<ul><li><p>a</p><li><p>b</p></ul><p>nach</p>', false, true));
+    }
+
+    public function test_text_part_of_rich_text_keeps_lists_and_link_targets(): void {
+        $html = '<p>Intro</p><ul><li><p>a</p></li><li><p>b</p></li></ul><p>Siehe <a href="https://example.test/x">Seite</a> oder <a href="mailto:info@example.test">Mail</a></p>';
+
+        $text = StringHelper::htmlToText($html, true, true);
+
+        $this->assertSame("Intro\n\n- a\n- b\nSiehe Seite (https://example.test/x) oder Mail (info@example.test)", $text);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function adversarialLinkProvider(): array {
+        return [
+            '<a ohne >' => ['<a '],
+            '<a> ohne Ende' => ['<a>'],
+            'Link ohne </a>' => ['<a href="https://example.test/">'],
+            'Anführungszeichen ohne Ende' => ['<a href="'],
+            '</abbr> statt </a>' => ['<a href=https://example.test/>x</abbr>'],
+            'Absätze im Listenpunkt' => ['<li><p>x</p>'],
+            'Listen ohne Ende' => ['<ul><li>'],
+        ];
+    }
+
+    /**
+     * Mit beiden Optionen bleibt die Laufzeit linear; quadratisch bräuchte
+     * 1 MB hier Minuten. Die Grenze lässt Xdebug und langsamen Maschinen Luft.
+     */
+    #[DataProvider('adversarialLinkProvider')]
+    public function test_runtime_stays_linear_with_link_targets_and_blank_lines(string $unit): void {
+        $html = str_repeat($unit, intdiv(1_000_000, strlen($unit)));
+        $start = microtime(true);
+        StringHelper::htmlToText($html, true, true);
+        $seconds = microtime(true) - $start;
+
+        $this->assertLessThan(8.0, $seconds, sprintf('%d Byte brauchten %.2f s', strlen($html), $seconds));
+    }
+
+    // ------------------------------------------------------------------
     // Nicht geschlossene Blöcke: Ergebnis wie bisher, Laufzeit linear (2.17.1)
     // ------------------------------------------------------------------
 

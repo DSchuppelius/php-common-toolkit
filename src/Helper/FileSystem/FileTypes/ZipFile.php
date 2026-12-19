@@ -20,6 +20,12 @@ use Exception;
 use InvalidArgumentException;
 use ZipArchive;
 
+/**
+ * Meldungen und Logeinträge nennen einen Archiv-Eintrag nur über seine
+ * laufende Nummer (1-basiert), nie über seinen Namen: Eintragsnamen sind
+ * Nutzdaten (etwa Mailbetreffe in einem Postfach-Export). Lokale Pfade von
+ * Archiv-, Quell- und Zieldateien bleiben in den Meldungen.
+ */
 class ZipFile extends HelperAbstract {
     /** @var array<string> Gültige MIME-Types für ZIP-Dateien */
     private const ZIP_MIME_TYPES = [
@@ -238,6 +244,7 @@ class ZipFile extends HelperAbstract {
             if ($entryName === false) {
                 continue;
             }
+            $number = $i + 1;
 
             // Zieldatei-Pfad berechnen und normalisieren
             $targetPath = $destinationReal . $entryName;
@@ -248,7 +255,7 @@ class ZipFile extends HelperAbstract {
                 $zip->close();
                 self::logErrorAndThrow(
                     InvalidArgumentException::class,
-                    "Zip-Slip-Angriff erkannt! Eintrag '$entryName' versucht außerhalb des Zielverzeichnisses zu schreiben."
+                    "Zip-Slip-Angriff erkannt! Eintrag $number versucht außerhalb des Zielverzeichnisses zu schreiben: $file"
                 );
             }
 
@@ -288,16 +295,17 @@ class ZipFile extends HelperAbstract {
                     // comp_size 0 heißt leerer Eintrag, nicht unendliches Verhältnis.
                     if ($maxRatio !== null && (int) $stat['comp_size'] > 0 && (float) $stat['size'] / (float) $stat['comp_size'] > $maxRatio) {
                         $zip->close();
-                        self::throwLimitExceeded(DocumentLimitExceededException::KIND_RATIO, $maxRatio, "Eintrag '$entryName' überschreitet das Kompressionsverhältnis von $maxRatio.", null, basename($file));
+                        self::throwLimitExceeded(DocumentLimitExceededException::KIND_RATIO, $maxRatio, "Eintrag $number überschreitet das Kompressionsverhältnis von $maxRatio.", null, basename($file));
                     }
                 }
             }
 
-            // Datei extrahieren
-            $content = $zip->getFromIndex($i);
+            // Datei extrahieren; `@`, weil neuere ext/zip-Versionen bei Lesefehlern
+            // warnen und Frameworks daraus eine ErrorException machen.
+            $content = @$zip->getFromIndex($i);
             if ($content === false) {
                 $zip->close();
-                self::logErrorAndThrow(Exception::class, "Fehler beim Lesen des Eintrags: $entryName");
+                self::logErrorAndThrow(Exception::class, "Fehler beim Lesen von Eintrag $number aus $file");
             }
 
             // … und zusätzlich die tatsächliche Größe zählen.
@@ -421,8 +429,9 @@ class ZipFile extends HelperAbstract {
                     // Verzeichniseinträge liefern keinen Inhalt
                     continue;
                 }
+                $number = $i + 1;
 
-                self::assertSafeEntryPath($entryName);
+                self::assertSafeEntryPath($entryName, $number);
 
                 if ($skipEntry !== null && $skipEntry($entryName) === true) {
                     continue;
@@ -441,9 +450,9 @@ class ZipFile extends HelperAbstract {
                     }
                 }
 
-                $content = $zip->getFromIndex($i);
+                $content = @$zip->getFromIndex($i);
                 if ($content === false) {
-                    self::logErrorAndThrow(Exception::class, "Fehler beim Lesen des Eintrags: $entryName");
+                    self::logErrorAndThrow(Exception::class, "Fehler beim Lesen von Eintrag $number" . ($document !== null ? " aus $document" : ''));
                 }
 
                 // … und zusätzlich die tatsächliche Größe zählen.
@@ -499,8 +508,9 @@ class ZipFile extends HelperAbstract {
         }
 
         // Pfade vollständig validieren, bevor irgendetwas geschrieben wird.
-        foreach (array_keys($entries) as $path) {
-            self::assertSafeEntryPath((string) $path);
+        $number = 0;
+        foreach (array_keys($entries) as $entryName) {
+            self::assertSafeEntryPath((string) $entryName, ++$number);
         }
 
         $tempFile = self::createTempZipFile('');
@@ -516,9 +526,11 @@ class ZipFile extends HelperAbstract {
             }
             $opened = true;
 
-            foreach ($entries as $path => $content) {
-                if (!$zip->addFromString((string) $path, $content)) {
-                    self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen des Eintrags: $path");
+            $number = 0;
+            foreach ($entries as $entryName => $content) {
+                $number++;
+                if (!$zip->addFromString((string) $entryName, $content)) {
+                    self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen von Eintrag $number zum In-Memory-ZIP-Archiv.");
                 }
             }
 
@@ -580,20 +592,22 @@ class ZipFile extends HelperAbstract {
         }
 
         // Alles vorab prüfen, bevor irgendetwas geschrieben wird.
-        /** @var list<array{string, ?string, ?string}> $checked Name, Pfad, Inhalt */
+        /** @var list<array{string, ?string, ?string, int}> $checked Name, Pfad, Inhalt, Nummer */
         $checked = [];
+        $number = 0;
         foreach ($entries as $entry) {
+            $number++;
             $name = $entry['archiveName'];
-            self::assertSafeEntryPath($name);
+            self::assertSafeEntryPath($name, $number);
             $path = $entry['path'] ?? null;
             $content = $entry['content'] ?? null;
             if (($path === null) === ($content === null)) {
-                self::logErrorAndThrow(InvalidArgumentException::class, "Eintrag '$name' braucht genau eines von 'path' oder 'content'.");
+                self::logErrorAndThrow(InvalidArgumentException::class, "Eintrag $number braucht genau eines von 'path' oder 'content'.");
             }
             if ($path !== null && !File::isFile($path)) {
-                self::logErrorAndThrow(FileNotFoundException::class, "Quelldatei für Eintrag '$name' nicht gefunden: $path");
+                self::logErrorAndThrow(FileNotFoundException::class, "Quelldatei für Eintrag $number nicht gefunden: $path");
             }
-            $checked[] = [$name, $path, $content];
+            $checked[] = [$name, $path, $content, $number];
         }
 
         $zip = new ZipArchive;
@@ -603,12 +617,12 @@ class ZipFile extends HelperAbstract {
         }
 
         try {
-            foreach ($checked as [$name, $path, $content]) {
+            foreach ($checked as [$name, $path, $content, $number]) {
                 $added = $path !== null
                     ? $zip->addFile($path, $name)
                     : $zip->addFromString($name, (string) $content);
                 if (!$added || ($encrypt && !$zip->setEncryptionName($name, ZipArchive::EM_AES_256, $password))) {
-                    self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen des Eintrags: $name");
+                    self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen von Eintrag $number zum ZIP-Archiv: $destination");
                 }
             }
         } catch (\Throwable $e) {
@@ -658,28 +672,29 @@ class ZipFile extends HelperAbstract {
      * Prüfung: "..geheim.txt" bleibt erlaubt, "a/../b" nicht.
      *
      * @param string $entryName Der zu prüfende Eintragspfad.
+     * @param int $number Laufende Nummer des Eintrags (1-basiert) für die Meldung.
      * @throws InvalidArgumentException Bei unsicherem Pfad.
      */
-    private static function assertSafeEntryPath(string $entryName): void {
+    private static function assertSafeEntryPath(string $entryName, int $number): void {
         if (trim($entryName) === '') {
-            self::logErrorAndThrow(InvalidArgumentException::class, "Leerer Archiv-Eintragspfad ist nicht zulässig.");
+            self::logErrorAndThrow(InvalidArgumentException::class, "Leerer Archiv-Eintragspfad ist nicht zulässig (Eintrag $number).");
         }
         if (str_contains($entryName, "\0")) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "NUL-Byte im Archiv-Eintragspfad: '$entryName'");
+            self::logErrorAndThrow(InvalidArgumentException::class, "NUL-Byte im Archiv-Eintragspfad (Eintrag $number).");
         }
         if (str_contains($entryName, '\\')) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "Backslash im Archiv-Eintragspfad (Zip-Slip-Variante): '$entryName'");
+            self::logErrorAndThrow(InvalidArgumentException::class, "Backslash im Archiv-Eintragspfad (Zip-Slip-Variante, Eintrag $number).");
         }
         if (str_starts_with($entryName, '/') || preg_match('/^[A-Za-z]:/', $entryName) === 1) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "Absoluter Archiv-Eintragspfad ist nicht zulässig: '$entryName'");
+            self::logErrorAndThrow(InvalidArgumentException::class, "Absoluter Archiv-Eintragspfad ist nicht zulässig (Eintrag $number).");
         }
 
         foreach (explode('/', $entryName) as $segment) {
             if ($segment === '..' || $segment === '.') {
-                self::logErrorAndThrow(InvalidArgumentException::class, "Pfad-Traversal im Archiv-Eintragspfad erkannt: '$entryName'");
+                self::logErrorAndThrow(InvalidArgumentException::class, "Pfad-Traversal im Archiv-Eintragspfad erkannt (Eintrag $number).");
             }
             if ($segment === '') {
-                self::logErrorAndThrow(InvalidArgumentException::class, "Leeres Pfadsegment im Archiv-Eintragspfad: '$entryName'");
+                self::logErrorAndThrow(InvalidArgumentException::class, "Leeres Pfadsegment im Archiv-Eintragspfad (Eintrag $number).");
             }
         }
     }

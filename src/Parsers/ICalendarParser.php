@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace CommonToolkit\Parsers;
 
-use CommonToolkit\Entities\ICalendar\{Document, Event, Property};
+use CommonToolkit\Entities\ICalendar\{Document, Event, Property, Todo};
 use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use RuntimeException;
@@ -20,8 +20,8 @@ use RuntimeException;
 /**
  * Parser for iCalendar data (RFC 5545), forgiving like typical calendar
  * exports: folded lines are unfolded, malformed content lines are skipped,
- * VEVENTs and the properties of the VCALENDAR itself are collected (nested
- * components such as VALARM or VTIMEZONE are ignored).
+ * VEVENTs, VTODOs and the properties of the VCALENDAR itself are collected
+ * (nested components such as VALARM or VTIMEZONE are ignored).
  */
 final class ICalendarParser {
     use ErrorLog;
@@ -32,9 +32,12 @@ final class ICalendarParser {
         $lines = preg_split('/\r\n|\r|\n/', preg_replace('/\r?\n[ \t]/', '', $data) ?? $data) ?: [];
 
         $events = [];
+        $todos = [];
         $calendarProperties = [];
         $stack = [];
         $properties = [];
+        // Eigener Puffer, damit ein VTODO die Eigenschaften eines VEVENT nie berührt.
+        $todoProperties = null;
         $seenCalendar = false;
         foreach ($lines as $line) {
             if (trim($line) === '') {
@@ -48,10 +51,12 @@ final class ICalendarParser {
             if ($name === 'BEGIN') {
                 $component = strtoupper(trim($property->getValue()));
                 $seenCalendar = $seenCalendar || $component === 'VCALENDAR';
-                $stack[] = $component;
                 if ($component === 'VEVENT') {
                     $properties = [];
+                } elseif ($component === 'VTODO' && $stack === ['VCALENDAR']) {
+                    $todoProperties = [];
                 }
+                $stack[] = $component;
 
                 continue;
             }
@@ -59,12 +64,18 @@ final class ICalendarParser {
                 $component = array_pop($stack);
                 if ($component === 'VEVENT') {
                     $events[] = new Event($properties);
+                } elseif ($component === 'VTODO' && $todoProperties !== null && $stack === ['VCALENDAR']) {
+                    $todos[] = new Todo($todoProperties);
+                    $todoProperties = null;
                 }
 
                 continue;
             }
-            if (end($stack) === 'VEVENT') {
+            $innermost = end($stack);
+            if ($innermost === 'VEVENT') {
                 $properties[] = $property;
+            } elseif ($innermost === 'VTODO' && $todoProperties !== null) {
+                $todoProperties[] = $property;
             } elseif ($stack === ['VCALENDAR']) {
                 $calendarProperties[] = $property;
             }
@@ -73,7 +84,7 @@ final class ICalendarParser {
             self::logErrorAndThrow(RuntimeException::class, 'No VCALENDAR found in iCalendar data.');
         }
 
-        return new Document($events, $calendarProperties);
+        return new Document($events, $calendarProperties, $todos);
     }
 
     public static function fromFile(string $path): Document {
