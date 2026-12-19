@@ -413,7 +413,7 @@ class DateHelperTest extends BaseTestCase {
     }
 
     public function test_detect_date_time_format_rejects_non_dates_before_trying_formats(): void {
-        foreach (['', 'Some text here', 'BA329RJ22322935MJCHD92W75', '1036119_fee Transaction fee', '07.03.2', '12345678', '-902.36', '1.234,56', "07.03.2026\0", ' 07.03.2026', 'x7.03.2026'] as $value) {
+        foreach (['', 'Some text here', 'BA816VF14189641OGHXC92W75', '1036119_fee Transaction fee', '07.03.2', '12345678', '-902.36', '1.234,56', "07.03.2026\0", ' 07.03.2026', 'x7.03.2026'] as $value) {
             $this->assertNull(DateHelper::detectDateTimeFormat($value), "'$value' ist kein Datum");
             $this->assertNull(DateHelper::parseDateTime($value), "'$value' ist kein Datum");
         }
