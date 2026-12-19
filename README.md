@@ -31,6 +31,8 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **Outlook .msg**: `OutlookMessageParser` reads MS-OXMSG messages in pure PHP into a format-neutral `Entities\Mail\Message` (sender with SMTP preference, To/Cc/Bcc, date, Message-ID, headers, text and HTML body, attachments, embedded messages), with limits for file size, attachment count/bytes and nesting depth; `CompoundFileReader` is the underlying MS-CFB reader (also for other OLE2 containers)
 - **Internet mail .eml**: `EmlMessageParser` reads RFC 5322/MIME messages in pure PHP (no ext-imap) into the same `Entities\Mail\Message` (RFC 2047 headers, RFC 2231 parameters, base64/quoted-printable, charsets, embedded `message/rfc822`), linear in the input and with limits for file size, attachments, nesting depth and MIME structure; `assertStructure()` is the cheap check for uploads
 - **mbox**: `MboxReader` splits mbox files (mboxrd quoting, LF/CRLF) into raw messages for the `EmlMessageParser`, streaming from file, stream or string as a generator, with limits for message size (skipped and reported) and message count
+- **Authentication-Results**: `AuthenticationResultsParser` reads `Authentication-Results` (RFC 8601) and `ARC-Authentication-Results` (RFC 8617) — comments, quoted strings, method versions, `reason=`, properties, `none`, and the Microsoft 365 form without authserv-id; `::selectTrusted()` returns the topmost header of your own server and never looks below it
+- **Domains**: `DomainHelper` normalises domain names (UTS #46, Punycode both ways), finds public suffix and registrable domain (Public Suffix List, bundled) and builds the UTS #39 confusable skeleton; `DomainSimilarityIndex` finds look-alikes of many known domains (confusable characters, mixed scripts, `rn`/`m`, `vv`/`w`, `0`/`o`, `1`/`l`, hyphens, small edit distance, other TLD, known domain as subdomain) — offline, no network
 
 ---
 
@@ -45,7 +47,7 @@ src/
 ├── Exceptions/         # Exceptions (Parsers)
 ├── Generators/         # Document generators (CEF, CSV, XLSX, XML)
 ├── Helper/             # Utility classes (Data, FileSystem, Geo, Media, Office, Shell, Java, Platform)
-├── Parsers/            # Document parsers (Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, mbox, Payment/EPC QR, XLSX, XML)
+├── Parsers/            # Document parsers (Authentication-Results, Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, mbox, Payment/EPC QR, XLSX, XML)
 ├── PHPStan/            # PHPStan rule: processes only via Shell
 ├── Traits/             # Reusable traits
 └── ValueObjects/       # Typed value objects (Gtin, IpAddress, ByteSize, Duration, ...)
@@ -269,6 +271,92 @@ Grenzen (Parameter mit Vorgabe): `maxMessageBytes` 50 MiB — größere Nachrich
 `DocumentLimitExceededException` (`entries`), nachdem die ersten Nachrichten geliefert sind. Eine Eingabe, die
 nicht mit einer Trennzeile beginnt, wirft `MalformedDocumentException`. Meldungen nennen nur Nummer und
 Byte-Position.
+
+### Authentication-Results (SPF, DKIM, DMARC)
+
+```php
+use CommonToolkit\Parsers\AuthenticationResultsParser;
+
+// Werte aller Kopfzeilen „Authentication-Results“, oben zuerst, ohne den Namen der Kopfzeile
+$results = AuthenticationResultsParser::selectTrusted($values, ['mx.example.org']);
+$dmarc = $results?->getResult('dmarc');
+$dmarc?->getResult();                     // "pass", "fail", "none" … (kleingeschrieben)
+$dmarc?->getProperty('header.from');      // "example.com"
+$results?->getResult('dkim')?->getMethodVersion();   // 1; andere Versionen ignorieren (RFC 8601 Abschnitt 2.6)
+
+// Microsoft 365 schreibt ohne authserv-id: nur die oberste Kopfzeile, nur auf Wunsch
+AuthenticationResultsParser::selectTrusted($values, [], acceptTopmostWithoutAuthservId: true);
+
+// Einzelner Wert; ARC-Authentication-Results mit Instanz i=
+$aar = AuthenticationResultsParser::parse('i=1; mx.example.org; dkim=pass header.d=example.com', arc: true);
+$aar->getArcInstance();                   // 1
+AuthenticationResultsParser::tryParse($value);   // null statt Exception
+```
+
+Gelesen wird die Syntax aus RFC 8601 Abschnitt 2.2: authserv-id mit optionaler Version, `none` oder Ergebnisse
+`methode[/version]=ergebnis` mit `reason=` und `ptype.property=wert`; Kommentare (auch verschachtelt), Quoted
+Strings, Faltung und Leerraum um `=`, `.` und `/`. Unbekannte Methoden und Eigenschaften bleiben erhalten
+(`compauth`, `action`). Geduldet wird die Form von Microsoft 365 ohne authserv-id
+([Anti-spam message headers](https://learn.microsoft.com/en-us/defender-office-365/message-headers-eop-mdo)),
+einschließlich Abschnitten aus nur einem Wort zwischen den Ergebnissen (`; contoso.com;`).
+
+`selectTrusted()` nimmt die erste Kopfzeile von oben, deren authserv-id in der Liste steht (Groß-/Kleinschreibung
+egal, IDN als A-Label verglichen), und liest nichts darunter: Kopfzeilen werden oben angefügt (RFC 8601
+Abschnitt 4.1), alles unter der eigenen kann der Absender geschrieben haben. Fremde Kopfzeilen darüber werden
+übersprungen. Ist eine Kopfzeile auf dem Weg nach unten nicht lesbar oder die gewählte kaputt, liefert die Methode
+`null` und warnt im Log, statt eine tiefere zu nehmen; sie wirft nie wegen des Inhalts. Sicher ist die Auswahl
+nur, wenn der eigene Eingangsserver fremde Kopfzeilen mit seiner authserv-id entfernt (RFC 8601 Abschnitt 5).
+
+`parse()` wirft `MalformedDocumentException` bei kaputter Syntax oder Kopfversion ≠ 1 und
+`DocumentLimitExceededException` über den Grenzen (`MAX_BYTES` 32 KiB, `MAX_RESULTS` 100, `MAX_COMMENT_DEPTH`
+32; `selectTrusted()` liest höchstens `MAX_SELECT_HEADERS` = 100 Kopfzeilen). Meldungen nennen nur
+Byte-Positionen, nie Adressen oder Domains.
+
+### Ähnliche Domains (IDN, Verwechslungen)
+
+```php
+use CommonToolkit\Enums\DomainSimilarityReason;
+use CommonToolkit\Helper\Data\{DomainHelper, DomainSimilarityIndex};
+
+DomainHelper::normalize('Bücher.Example.');            // "xn--bcher-kva.example"
+DomainHelper::toUnicode('xn--bcher-kva.example');      // "bücher.example"
+DomainHelper::registrableDomain('shop.firma.co.uk');   // "firma.co.uk"
+DomainHelper::isMixedScript("f\u{0456}rma.example");  // true (kyrillisches і)
+
+$index = new DomainSimilarityIndex(['firma.de', 'kunde.example']);   // Skelette einmal berechnet
+$index->check('gartenbau.example')->isSimilar();   // false – ganz anderer Name
+$result = $index->check('firma.de.example.net');
+$result->getReasons();                 // [DomainSimilarityReason::EmbeddedDomain]
+$index->check('mail.firma.de')->isKnown();    // true – gleiche registrierbare Domain, nicht „ähnlich“
+$result = $index->check('flrma.de');
+$result->getKnownDomain();             // "firma.de"
+$result->getDistance();                // 1 (0 = sieht gleich aus)
+$index->matches('firma.com');          // alle Treffer, ähnlichster zuerst
+```
+
+Gründe (`DomainSimilarityReason`, mehrere möglich): `Confusable` (gleiches Skelett nach
+[UTS #39](https://www.unicode.org/reports/tr39/) mit Nicht-ASCII-Zeichen), `AsciiLookalike` (`rn`/`m`, `vv`/`w`,
+`0`/`o`, `1`/`l`), `MixedScript`, `Hyphenation`, `EditDistance`, `OtherSuffix` (`firma.com` zu `firma.de`) und
+`EmbeddedDomain` (`firma.de.example.net`). Verglichen wird das Hauptlabel der registrierbaren Domain; erlaubt sind
+je nach Länge des bekannten Labels 0 (bis drei Zeichen), 1 (bis acht) oder 2 Bearbeitungen (OSA, eine
+Vertauschung zählt eins), höchstens `$maxDistance`. Welche Gründe und Abstände gelb oder rot sind, entscheidet die
+Anwendung. Die bekannte Domain selbst oder eine Subdomain davon ist nie ähnlich (`isKnown()`).
+
+Bekannte Domains liegen nach dem Aufbau in Hash-Tabellen (Skelett, ohne Bindestriche, registrierbare Domain,
+Länge); eine Prüfung vergleicht nur Labels ähnlicher Länge. Gemessen mit PHP 8.5: 10 000 bekannte Domains
+rund 0,1 s Aufbau, 7 MB, 0,6 ms je Prüfung; Obergrenze `MAX_KNOWN_DOMAINS` = 100 000. Ungültige bekannte
+Domains werden übersprungen und nur gezählt gemeldet. Mehrere Schreibweisen derselben registrierbaren Domain
+(`mail.firma.de`, `Firma.de`) zählen einmal; Treffer nennen die erste.
+
+Daten (offline, beim ersten Gebrauch einmal je Prozess gelesen):
+
+- `data/public_suffix_list.dat` — [Public Suffix List](https://publicsuffix.org/list/) unverändert, Stand
+  2026-12-18, Mozilla Public License 2.0; ICANN- und private Einträge, Regeln `*.` und `!` wie im
+  [Algorithmus](https://publicsuffix.org/list/) beschrieben.
+- `data/unicode/confusables.txt` — [Unicode Security Mechanisms 18.0.0](https://www.unicode.org/Public/security/latest/confusables.txt)
+  unverändert, Lizenz in `data/unicode/LICENSE.txt` (Unicode License V3).
+
+Aktualisieren: beide Dateien durch die neue Fassung von derselben Adresse ersetzen und die Tests laufen lassen.
 
 ### EPC-QR lesen (Girocode)
 
@@ -820,10 +908,26 @@ ausdrücklich frei, gewinnt sie. Prüfen: `MAGICK_CONFIGURE_PATH=/pfad/zum/ordne
 
 This project is licensed under the **MIT License**.
 
+Bundled third-party data keeps its own licence: `data/public_suffix_list.dat` (Public Suffix List, Mozilla
+Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Unicode License V3, see
+`data/unicode/LICENSE.txt`).
+
 **Daniel Joerg Schuppelius**
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.22.0 — Authentication-Results und ähnliche Domains
+
+- Neu: `Parsers\AuthenticationResultsParser` mit `parse()`, `tryParse()` und `selectTrusted()` für
+  `Authentication-Results` (RFC 8601) und `ARC-Authentication-Results` (RFC 8617), dazu
+  `Entities\Mail\AuthenticationResults` und `AuthenticationResult` (siehe „Authentication-Results“). Microsoft 365
+  ohne authserv-id wird gelesen; `selectTrusted()` nimmt sie nur auf Wunsch und nur als oberste Kopfzeile.
+- Neu: `Helper\Data\DomainHelper` (`normalize()`, `toUnicode()`, `publicSuffix()`, `registrableDomain()`,
+  `skeleton()`, `isMixedScript()`) und `Helper\Data\DomainSimilarityIndex` mit dem Ergebnis
+  `ValueObjects\DomainSimilarity` und den Gründen `Enums\DomainSimilarityReason` (siehe „Ähnliche Domains“).
+- Neue Datendateien: `data/public_suffix_list.dat` (MPL 2.0) und `data/unicode/confusables.txt` mit
+  `data/unicode/LICENSE.txt` (Unicode License V3).
 
 ### 2.21.0 — HTML-Sanitizer, Linkziele im Text, mbox und VTODO
 
