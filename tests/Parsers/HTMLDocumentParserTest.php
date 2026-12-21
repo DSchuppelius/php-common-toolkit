@@ -240,4 +240,25 @@ HTML;
         // Text-Nodes werden nicht als Elemente zurückgegeben
         $this->assertEmpty($elements);
     }
+
+    public function test_get_text_keeps_text_between_child_elements(): void {
+        $link = HTMLDocumentParser::querySelector('<p><a href="https://beispiel.test/login">Login bei <b>Ihrer</b> Bank: hier</a></p>', 'a');
+
+        $this->assertNotNull($link);
+        $this->assertNull($link->getContent());
+        $this->assertSame('Login bei Ihrer Bank: hier', $link->getText());
+        $this->assertSame('Ihrer', $link->getChildren()[0]->getText());
+    }
+
+    public function test_get_text_of_built_elements_comes_from_content_and_children(): void {
+        $element = Element::withChildren('p', [Element::create('b', 'fett'), Element::create('i', 'kursiv')]);
+
+        $this->assertSame('fettkursiv', $element->getText());
+        $this->assertSame('neu', $element->withContent('neu')->getText());
+
+        $parsed = HTMLDocumentParser::parseElement('<p>vorher <b>mitte</b> nachher</p>');
+        $this->assertNotNull($parsed);
+        $this->assertSame('vorher mitte nachher', $parsed->withClass('x')->getText());
+        $this->assertSame('mitte', $parsed->withContent(null)->appendChildren([])->getText());
+    }
 }

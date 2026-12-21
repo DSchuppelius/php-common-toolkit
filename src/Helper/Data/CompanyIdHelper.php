@@ -83,6 +83,58 @@ class CompanyIdHelper {
     }
 
     /**
+     * Findet eine Registernummer in einer freien Registerangabe und zerlegt sie.
+     *
+     * Für Angaben wie „HRB 12345, Amtsgericht Musterstadt“ (BT-47 der
+     * E-Rechnung), „Amtsgericht Berlin (Charlottenburg) HRB 12345 B“ oder
+     * „Registergericht: AG Musterstadt, HR B 1234“. Anders als
+     * {@see parseHRNumber()} darf die Nummer in Text stehen.
+     *
+     * @param string|null $text Freie Registerangabe.
+     * @return array{prefix: string, number: string, suffix: string|null, court: string|null}|null
+     *         Präfix in Großbuchstaben ohne Leerzeichen („HRB“, „GNR“), Ort des
+     *         Registergerichts ohne „Amtsgericht“; null ohne erkennbare Nummer.
+     */
+    public static function extractHRNumber(?string $text): ?array {
+        if ($text === null || trim($text) === '') {
+            return null;
+        }
+        $text = preg_replace('/\s+/u', ' ', trim($text)) ?? '';
+
+        $register = '(?<![\p{L}\d])(?i:(HR ?-? ?[AB]|GnR|PR|VR))\.? ?(?i:Nr\.? ?)?([0-9]{1,6})(?: ?([A-Za-z])(?![\p{L}\d.]))?(?![\p{L}\d])';
+        if (preg_match('/' . $register . '/u', $text, $matches) !== 1) {
+            return null;
+        }
+
+        return [
+            'prefix' => strtoupper(str_replace([' ', '-'], '', $matches[1])),
+            'number' => $matches[2],
+            'suffix' => ($matches[3] ?? '') !== '' ? strtoupper($matches[3]) : null,
+            'court' => self::extractRegisterCourt($text),
+        ];
+    }
+
+    /** Ort hinter „Amtsgericht“, „Registergericht“ oder einem „AG“ am Anfang eines Abschnitts. */
+    private static function extractRegisterCourt(string $text): ?string {
+        $place = '(?!(?i:HR ?-? ?[AB]|GnR|PR|VR)(?![\p{L}]))(\p{L}[^,;|]*?)';
+        $end = '(?= ?(?:[,;|]|(?<![\p{L}\d])(?i:HR ?-? ?[AB]|GnR|PR|VR)\.? ?(?i:Nr\.? ?)?\d|$))';
+        $patterns = [
+            '/(?i:Registergericht) ?:? ?(?i:Amtsgericht|AG\b\.?) ?' . $place . $end . '/u',
+            '/(?i:Amtsgericht|Registergericht) ?:? ?' . $place . $end . '/u',
+            '/(?:^|[,;:|(] ?)AG\.? ' . $place . $end . '/u',
+        ];
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $text, $matches) === 1) {
+                $court = rtrim(trim($matches[1]), '.');
+
+                return $court !== '' ? $court : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Normalisiert eine Handelsregisternummer.
      *
      * @param string $hrNumber Die zu normalisierende Nummer.

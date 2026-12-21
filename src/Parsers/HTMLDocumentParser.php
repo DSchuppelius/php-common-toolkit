@@ -374,7 +374,7 @@ class HTMLDocumentParser {
             $content = $domElement->textContent;
         }
 
-        return new Element($tag, $content, $attributes, $children);
+        return new Element($tag, $content, $attributes, $children, $domElement->textContent);
     }
 
     /**

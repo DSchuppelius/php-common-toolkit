@@ -224,4 +224,29 @@ class CompanyIdHelperTest extends BaseTestCase {
         $this->assertEquals('123456789', CompanyIdHelper::normalizeDUNS('12-345-6789'));
         $this->assertEquals('123456789', CompanyIdHelper::normalizeDUNS('12 345 6789'));
     }
+
+    public function test_extract_hr_number_from_register_text(): void {
+        $this->assertSame(['prefix' => 'HRB', 'number' => '12345', 'suffix' => null, 'court' => 'Musterstadt'], CompanyIdHelper::extractHRNumber('HRB 12345, Amtsgericht Musterstadt'));
+        $this->assertSame(['prefix' => 'HRB', 'number' => '12345', 'suffix' => 'B', 'court' => 'Berlin (Charlottenburg)'], CompanyIdHelper::extractHRNumber('Amtsgericht Berlin (Charlottenburg) HRB 12345 B'));
+        $this->assertSame(['prefix' => 'HRB', 'number' => '1234', 'suffix' => null, 'court' => 'Musterstadt'], CompanyIdHelper::extractHRNumber('Registergericht: AG Musterstadt, HR B 1234'));
+        $this->assertSame(['prefix' => 'HRA', 'number' => '4711', 'suffix' => null, 'court' => 'Musterstadt'], CompanyIdHelper::extractHRNumber("Sitz: Musterstadt;\nAmtsgericht Musterstadt, HRA 4711"));
+        $this->assertSame(['prefix' => 'GNR', 'number' => '123', 'suffix' => null, 'court' => 'Neustadt a. d. Weinstraße'], CompanyIdHelper::extractHRNumber('GnR 123 Amtsgericht Neustadt a. d. Weinstraße'));
+        $this->assertSame(['prefix' => 'HRB', 'number' => '12345', 'suffix' => 'B', 'court' => null], CompanyIdHelper::extractHRNumber('hrb12345b'));
+        $this->assertSame('HRA', CompanyIdHelper::extractHRNumber('HR-A 5')['prefix'] ?? null);
+    }
+
+    public function test_extract_hr_number_does_not_take_the_legal_form_for_a_court(): void {
+        $this->assertSame(['prefix' => 'HRB', 'number' => '12345', 'suffix' => null, 'court' => null], CompanyIdHelper::extractHRNumber('Muster AG, HRB 12345'));
+        $this->assertSame(['prefix' => 'HRB', 'number' => '1', 'suffix' => null, 'court' => null], CompanyIdHelper::extractHRNumber('Muster AG Musterstadt HRB 1'));
+        $this->assertSame(['prefix' => 'PR', 'number' => '12', 'suffix' => null, 'court' => 'Essen'], CompanyIdHelper::extractHRNumber('Partnerschaftsregister PR 12, AG Essen'));
+        $this->assertSame(['prefix' => 'HRB', 'number' => '123', 'suffix' => null, 'court' => null], CompanyIdHelper::extractHRNumber('HRB 123 a. d. Weinstraße'));
+    }
+
+    public function test_extract_hr_number_without_number(): void {
+        $this->assertNull(CompanyIdHelper::extractHRNumber(null));
+        $this->assertNull(CompanyIdHelper::extractHRNumber('   '));
+        $this->assertNull(CompanyIdHelper::extractHRNumber('Amtsgericht Musterstadt'));
+        $this->assertNull(CompanyIdHelper::extractHRNumber('USt-IdNr. DE123456789'));
+        $this->assertNull(CompanyIdHelper::extractHRNumber('SHRB 12345'));
+    }
 }

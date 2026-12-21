@@ -27,6 +27,39 @@ class EmailHelper {
     use ErrorLog;
 
     /**
+     * Domains kostenloser Postfach-Anbieter für Privatpersonen (Auswahl,
+     * Schwerpunkt DACH und Länderdomains der großen Anbieter). Nicht dabei:
+     * Anbieter, deren Domain meist eine Firma trägt (eigene Domains bei
+     * Google Workspace, Microsoft 365, Zoho).
+     *
+     * @var array<string>
+     */
+    private const FREE_PROVIDER_DOMAINS = [
+        // Google
+        'gmail.com', 'googlemail.com',
+        // Yahoo
+        'yahoo.com', 'yahoo.de', 'yahoo.at', 'yahoo.ch', 'yahoo.co.uk', 'yahoo.fr', 'yahoo.it', 'yahoo.es', 'yahoo.nl', 'ymail.com', 'rocketmail.com',
+        // Microsoft
+        'hotmail.com', 'hotmail.de', 'hotmail.at', 'hotmail.ch', 'hotmail.co.uk', 'hotmail.fr', 'hotmail.it', 'hotmail.es', 'hotmail.nl',
+        'outlook.com', 'outlook.de', 'outlook.at', 'outlook.co.uk', 'outlook.fr', 'outlook.it', 'outlook.es',
+        'live.com', 'live.de', 'live.at', 'live.co.uk', 'live.fr', 'live.it', 'live.nl', 'msn.com',
+        // AOL
+        'aol.com', 'aol.de', 'aim.com',
+        // 1&1 Mail & Media
+        'web.de', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'gmx.eu', 'gmx.fr', 'mail.com', 'email.de',
+        // Telekom, Vodafone, freenet und weitere aus Deutschland
+        't-online.de', 'magenta.de', 'vodafone.de', 'vodafonemail.de', 'arcor.de', 'freenet.de', 'mail.de',
+        // Datenschutz-Anbieter
+        'posteo.de', 'posteo.net', 'posteo.org', 'posteo.at', 'posteo.ch', 'posteo.eu', 'mailbox.org',
+        'protonmail.com', 'protonmail.ch', 'proton.me', 'pm.me',
+        'tutanota.com', 'tutanota.de', 'tuta.com', 'tuta.io', 'tutamail.com', 'keemail.me',
+        // Apple
+        'icloud.com', 'me.com', 'mac.com',
+        // Weitere international
+        'yandex.com', 'yandex.ru', 'mail.ru', 'zohomail.eu',
+    ];
+
+    /**
      * Bekannte Wegwerf-E-Mail-Domains (Auswahl).
      *
      * @var array<string>
@@ -127,16 +160,21 @@ class EmailHelper {
      * - Konvertiert zu Kleinbuchstaben (UTF-8-fähig, auch Umlaute im lokalen Teil;
      *   ungültiges UTF-8 wird nur ASCII-kleingeschrieben)
      * - Entfernt optionale Punkte im lokalen Teil (für Gmail-Kompatibilität)
+     * - Entfernt optional die Subadresse (`name+zusatz@`, RFC 5233): Gmail,
+     *   Outlook, iCloud, Proton, Posteo, Fastmail u. a. stellen sie in dasselbe
+     *   Postfach zu — für Grenzen „je Postfach“ zählt die Adresse ohne Zusatz
      *
      * @param string $email Die zu normalisierende E-Mail-Adresse.
      * @param bool $removeDots Bei true werden Punkte im lokalen Teil entfernt.
+     * @param bool $removeSubaddress Bei true wird alles ab dem ersten `+` im lokalen Teil entfernt
+     *                               (nicht bei `+` am Anfang).
      * @return string Die normalisierte E-Mail-Adresse.
      */
-    public static function normalize(string $email, bool $removeDots = false): string {
+    public static function normalize(string $email, bool $removeDots = false, bool $removeSubaddress = false): string {
         $email = trim($email);
         $email = mb_check_encoding($email, 'UTF-8') ? mb_strtolower($email, 'UTF-8') : strtolower($email);
 
-        if (!$removeDots) {
+        if (!$removeDots && !$removeSubaddress) {
             return $email;
         }
 
@@ -145,10 +183,19 @@ class EmailHelper {
             return $email;
         }
 
-        // Gmail und einige andere ignorieren Punkte im lokalen Teil
-        $localPart = str_replace('.', '', $parts[0]);
+        [$localPart, $domain] = $parts;
+        if ($removeSubaddress) {
+            $plus = strpos($localPart, '+');
+            if ($plus !== false && $plus > 0) {
+                $localPart = substr($localPart, 0, $plus);
+            }
+        }
+        if ($removeDots) {
+            // Gmail und einige andere ignorieren Punkte im lokalen Teil
+            $localPart = str_replace('.', '', $localPart);
+        }
 
-        return $localPart . '@' . $parts[1];
+        return $localPart . '@' . $domain;
     }
 
     /**
@@ -208,48 +255,13 @@ class EmailHelper {
      * @return bool True, wenn es ein kostenloser Provider ist.
      */
     public static function isFreeEmailProvider(string $email): bool {
-        $freeProviders = [
-            'gmail.com',
-            'googlemail.com',
-            'yahoo.com',
-            'yahoo.de',
-            'hotmail.com',
-            'hotmail.de',
-            'outlook.com',
-            'outlook.de',
-            'live.com',
-            'live.de',
-            'msn.com',
-            'aol.com',
-            'web.de',
-            'gmx.de',
-            'gmx.net',
-            'gmx.at',
-            'gmx.ch',
-            't-online.de',
-            'freenet.de',
-            'arcor.de',
-            'vodafone.de',
-            'mail.de',
-            'email.de',
-            'posteo.de',
-            'mailbox.org',
-            'icloud.com',
-            'me.com',
-            'mac.com',
-            'protonmail.com',
-            'proton.me',
-            'tutanota.com',
-            'tutanota.de',
-        ];
-
         $domain = self::extractDomain($email);
 
         if ($domain === null) {
             return false;
         }
 
-        return in_array(strtolower($domain), $freeProviders, true);
+        return in_array(strtolower($domain), self::FREE_PROVIDER_DOMAINS, true);
     }
 
     /**

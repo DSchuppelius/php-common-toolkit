@@ -32,6 +32,7 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **Internet mail .eml**: `EmlMessageParser` reads RFC 5322/MIME messages in pure PHP (no ext-imap) into the same `Entities\Mail\Message` (RFC 2047 headers, RFC 2231 parameters, base64/quoted-printable, charsets, embedded `message/rfc822`), linear in the input and with limits for file size, attachments, nesting depth and MIME structure; `assertStructure()` is the cheap check for uploads
 - **mbox**: `MboxReader` splits mbox files (mboxrd quoting, LF/CRLF) into raw messages for the `EmlMessageParser`, streaming from file, stream or string as a generator, with limits for message size (skipped and reported) and message count
 - **Authentication-Results**: `AuthenticationResultsParser` reads `Authentication-Results` (RFC 8601) and `ARC-Authentication-Results` (RFC 8617) — comments, quoted strings, method versions, `reason=`, properties, `none`, and the Microsoft 365 form without authserv-id; `::selectTrusted()` returns the topmost header of your own server and never looks below it
+- **RSS and Atom**: `FeedParser::fromString()` / `::tryFromString()` reads RSS 0.9x/2.0, RSS 1.0 (RDF) and Atom 1.0 into `Entities\Feed\Feed` and `FeedItem` — plain-text titles and summaries, UTC dates, categories, size and item limits, no network and no entity declarations; links stay as the feed gives them
 - **Domains**: `DomainHelper` normalises domain names (UTS #46, Punycode both ways), finds public suffix and registrable domain (Public Suffix List, bundled) and builds the UTS #39 confusable skeleton; `DomainSimilarityIndex` finds look-alikes of many known domains (confusable characters, mixed scripts, `rn`/`m`, `vv`/`w`, `0`/`o`, `1`/`l`, hyphens, small edit distance, other TLD, known domain as subdomain) — offline, no network
 
 ---
@@ -311,6 +312,32 @@ nur, wenn der eigene Eingangsserver fremde Kopfzeilen mit seiner authserv-id ent
 `DocumentLimitExceededException` über den Grenzen (`MAX_BYTES` 32 KiB, `MAX_RESULTS` 100, `MAX_COMMENT_DEPTH`
 32; `selectTrusted()` liest höchstens `MAX_SELECT_HEADERS` = 100 Kopfzeilen). Meldungen nennen nur
 Byte-Positionen, nie Adressen oder Domains.
+
+### RSS- und Atom-Feeds
+
+```php
+use CommonToolkit\Parsers\FeedParser;
+
+$feed = FeedParser::fromString($xml);              // RSS 2.0, RSS 1.0 (RDF) oder Atom 1.0
+$feed->getFormat();                               // Feed::FORMAT_RSS, FORMAT_RDF, FORMAT_ATOM
+foreach ($feed->getItems() as $item) {
+    $item->getTitle();                            // Klartext, ohne HTML
+    $item->getSummary();                          // Klartext, höchstens MAX_SUMMARY_LENGTH Zeichen
+    $item->getLink();                             // wie im Feed – Ziel vor dem Abruf selbst prüfen
+    $item->getKey();                              // id/guid, sonst Link, sonst Titel – zum Wiedererkennen
+    $item->getDate();                             // erschienen, sonst geändert; UTC
+}
+$feed->isTruncated();                             // mehr als $maxItems Beiträge, Rest fehlt
+FeedParser::tryFromString($xml);                  // null statt Exception
+```
+
+Grenzen: `$maxBytes` (Vorgabe 2 MiB) wird vor dem Parsen geprüft und wirft `DocumentLimitExceededException`
+(`bytes`); `$maxItems` (Vorgabe 200) schneidet ab und setzt `isTruncated()`. Dokumente mit
+Entity-Deklarationen, kein XML und andere Wurzeln als `rss`, `feed` oder `RDF` werfen
+`MalformedDocumentException`. Geladen wird ohne Netz (`XmlHelper::safeLoadString()`). Titel, Zusammenfassung
+und Kategorien laufen durch `StringHelper::htmlToText()` (Skripte und Stile samt Inhalt weg) und werden eine
+Zeile; Datumsangaben ohne Jahreszahl gelten als fehlend. Den Abruf (HTTP, Ziel, Weiterleitungen) macht der
+Aufrufer.
 
 ### Ähnliche Domains (IDN, Verwechslungen)
 
@@ -916,6 +943,21 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.23.0 — RSS/Atom, HR-Nummer aus Text, Mischtext in HTML-Elementen, Subadressen
+
+- Neu: `Parsers\FeedParser` mit `fromString()` und `tryFromString()` für RSS 0.9x/2.0, RSS 1.0 (RDF) und
+  Atom 1.0, dazu `Entities\Feed\Feed` und `FeedItem` (siehe „RSS- und Atom-Feeds“).
+- Neu: `CompanyIdHelper::extractHRNumber()` findet die Registernummer in freier Registerangabe („HRB 12345,
+  Amtsgericht Musterstadt“, „AG Musterstadt, HR B 1234“) und liefert Präfix, Nummer, Suffix und Ort des
+  Registergerichts; `parseHRNumber()` bleibt streng.
+- Neu: `Entities\HTML\Element::getText()` liefert den Text samt Nachfahren in Dokumentreihenfolge; aus dem
+  `HTMLDocumentParser` auch den Text zwischen Kind-Elementen, der in `getContent()` fehlt (`null`, sobald
+  Kinder da sind). Der Konstruktor hat dafür den optionalen fünften Parameter `$text`.
+- `EmailHelper::normalize()` mit dem optionalen Parameter `$removeSubaddress` (`name+zusatz@` →
+  `name@`); ohne ihn bleibt das Verhalten gleich.
+- `EmailHelper::isFreeEmailProvider()` kennt mehr Domains: Länderdomains von Yahoo, Outlook, Hotmail und Live,
+  `gmx.com`, `magenta.de`, `aol.de`, Posteo-, Proton- und Tuta-Domains u. a.
 
 ### 2.22.0 — Authentication-Results und ähnliche Domains
 

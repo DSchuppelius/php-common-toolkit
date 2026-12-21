@@ -182,4 +182,21 @@ class EmailHelperTest extends BaseTestCase {
         $this->assertFalse(EmailHelper::isGmailAddress('user@yahoo.com'));
         $this->assertFalse(EmailHelper::isGmailAddress('user@example.com'));
     }
+
+    public function test_normalize_removes_subaddress_on_request(): void {
+        $this->assertSame('name+zusatz@example.com', EmailHelper::normalize('Name+Zusatz@Example.com'));
+        $this->assertSame('name@example.com', EmailHelper::normalize('Name+Zusatz@Example.com', removeSubaddress: true));
+        $this->assertSame('name@example.com', EmailHelper::normalize('name+a+b@example.com', removeSubaddress: true));
+        $this->assertSame('vorname@gmail.com', EmailHelper::normalize('Vor.Name+shop@gmail.com', true, true));
+        $this->assertSame('+nur@example.com', EmailHelper::normalize('+nur@example.com', removeSubaddress: true));
+        $this->assertSame('kein-at', EmailHelper::normalize('kein-at', removeSubaddress: true));
+    }
+
+    public function test_free_provider_list_covers_country_and_alias_domains(): void {
+        foreach (['gmx.com', 'posteo.net', 'magenta.de', 'aol.de', 'tuta.com', 'pm.me', 'yahoo.fr', 'outlook.at', 'hotmail.co.uk'] as $domain) {
+            $this->assertTrue(EmailHelper::isFreeEmailProvider('person@' . $domain), $domain);
+        }
+        $this->assertTrue(EmailHelper::isFreeEmailProvider('person@GMX.COM'));
+        $this->assertFalse(EmailHelper::isFreeEmailProvider('person@beispiel-gmbh.de'));
+    }
 }

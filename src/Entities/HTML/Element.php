@@ -45,22 +45,27 @@ class Element {
     /** @var Element[] */
     private array $children;
 
+    private ?string $text;
+
     /**
      * @param string $tag HTML-Tag-Name
      * @param string|null $content Textinhalt (optional)
      * @param array<string, string|bool> $attributes Attribute (optional)
      * @param Element[] $children Kind-Elemente (optional)
+     * @param string|null $text Gesamttext samt Text zwischen den Kind-Elementen, wie ihn ein Parser kennt (optional)
      */
     public function __construct(
         string $tag,
         ?string $content = null,
         array $attributes = [],
-        array $children = []
+        array $children = [],
+        ?string $text = null
     ) {
         $this->tag = strtolower($tag);
         $this->content = $content;
         $this->attributes = $attributes;
         $this->children = $children;
+        $this->text = $text;
     }
 
     /**
@@ -94,6 +99,23 @@ class Element {
 
     public function getContent(): ?string {
         return $this->content;
+    }
+
+    /**
+     * Text des Elements und aller Nachfahren in Dokumentreihenfolge.
+     *
+     * Hat das Element Kind-Elemente, ist {@see getContent()} null; der Text
+     * zwischen ihnen („Login bei <b>Ihrer</b> Bank“) steht nur hier.
+     */
+    public function getText(): string {
+        if ($this->text !== null) {
+            return $this->text;
+        }
+        if ($this->content !== null) {
+            return $this->content;
+        }
+
+        return implode('', array_map(static fn (Element $child): string => $child->getText(), $this->children));
     }
 
     /**
@@ -135,7 +157,7 @@ class Element {
     public function withAttribute(string $name, string|bool $value): self {
         $attributes = $this->attributes;
         $attributes[$name] = $value;
-        return new self($this->tag, $this->content, $attributes, $this->children);
+        return new self($this->tag, $this->content, $attributes, $this->children, $this->text);
     }
 
     /**
