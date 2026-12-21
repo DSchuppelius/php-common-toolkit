@@ -339,9 +339,16 @@ class HTMLSanitizerTest extends BaseTestCase {
     }
 
     #[RequiresPhp('<8.4')]
-    public function test_libxml2_keeps_html5_only_entities_and_cdata_as_text(): void {
-        $this->assertSame('<p>&amp;bigstar; →</p>', $this->sanitizer->clean('<p>&bigstar; &rarr;</p>'));
-        $this->assertSame('<p>a&lt;![CDATA[x]]&gt;b</p>', $this->sanitizer->clean('<p>a<![CDATA[x]]>b</p>'));
+    public function test_libxml2_reads_entities_and_cdata_by_its_tokenizer(): void {
+        // Ab libxml2 2.14 liest der Tokenizer nach HTML5 (alle Entitäten, CDATA als Kommentar);
+        // der Baumaufbau bleibt der alte.
+        if (LIBXML_VERSION >= 21400) {
+            $this->assertSame('<p>★ →</p>', $this->sanitizer->clean('<p>&bigstar; &rarr;</p>'));
+            $this->assertSame('<p>ab</p>', $this->sanitizer->clean('<p>a<![CDATA[x]]>b</p>'));
+        } else {
+            $this->assertSame('<p>&amp;bigstar; →</p>', $this->sanitizer->clean('<p>&bigstar; &rarr;</p>'));
+            $this->assertSame('<p>a&lt;![CDATA[x]]&gt;b</p>', $this->sanitizer->clean('<p>a<![CDATA[x]]>b</p>'));
+        }
         $this->assertSame('<p>a</p><p>b</p><p>c</p>', $this->sanitizer->clean('<p>a<div>b</div>c</p>'));
     }
 }
