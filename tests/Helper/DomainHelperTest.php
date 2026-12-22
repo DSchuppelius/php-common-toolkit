@@ -61,6 +61,13 @@ class DomainHelperTest extends BaseTestCase {
             // Regel in Unicode
             'firma.公司.cn' => ['xn--55qx5d.cn', 'firma.xn--55qx5d.cn'],
             'localhost' => ['localhost', null],
+            // Gemeinsame Plattformdomains: der Tenant ist registrierbar
+            'firma.onmicrosoft.com' => ['onmicrosoft.com', 'firma.onmicrosoft.com'],
+            'firma.mail.onmicrosoft.com' => ['mail.onmicrosoft.com', 'firma.mail.onmicrosoft.com'],
+            'onmicrosoft.com' => ['onmicrosoft.com', null],
+            'firma.sharepoint.com' => ['sharepoint.com', 'firma.sharepoint.com'],
+            'support.firma.zendesk.com' => ['zendesk.com', 'firma.zendesk.com'],
+            'firma.atlassian.net' => ['atlassian.net', 'firma.atlassian.net'],
         ];
         foreach ($cases as $domain => [$suffix, $registrable]) {
             $this->assertSame($suffix, DomainHelper::publicSuffix($domain), $domain);

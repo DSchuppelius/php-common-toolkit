@@ -27,7 +27,8 @@ use Spoofchecker;
  *   A-Label (`xn--…`) bzw. U-Label. Ungültige Namen, IP-Adressen und Eingaben
  *   über {@see MAX_INPUT_BYTES} ergeben null.
  * - Öffentliches Suffix und registrierbare Domain nach der Public Suffix List
- *   (data/public_suffix_list.dat, ICANN- und private Einträge, MPL 2.0).
+ *   (data/public_suffix_list.dat, ICANN- und private Einträge, MPL 2.0),
+ *   ergänzt um {@see SHARED_TENANT_SUFFIXES}.
  * - Verwechslungsskelett nach Unicode TS #39 aus data/unicode/confusables.txt
  *   (Unicode License V3). PHPs Spoofchecker bietet nur den paarweisen Vergleich
  *   `areConfusable()`, kein Skelett; ein Skelett lässt sich einmal berechnen
@@ -43,6 +44,19 @@ class DomainHelper {
 
     /** Längere Eingaben werden nicht an ICU gegeben. */
     public const MAX_INPUT_BYTES = 1024;
+
+    /**
+     * Plattformen, unter denen jeder Kunde einen eigenen Tenant als Subdomain
+     * führt und die die Public Suffix List nicht nennt. Sie gelten als private
+     * Suffixe: `firma.onmicrosoft.com` ist registrierbar, nicht `onmicrosoft.com`
+     * — sonst wäre jeder fremde Tenant dieselbe Domain.
+     *
+     * @var list<string>
+     */
+    public const SHARED_TENANT_SUFFIXES = [
+        'onmicrosoft.com', 'mail.onmicrosoft.com', 'onmicrosoft.de', 'sharepoint.com',
+        'zendesk.com', 'freshdesk.com', 'atlassian.net',
+    ];
 
     private const IDNA_FLAGS = IDNA_USE_STD3_RULES | IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII | IDNA_NONTRANSITIONAL_TO_UNICODE;
 
@@ -238,6 +252,9 @@ class DomainHelper {
             } else {
                 $rules[$rule] = true;
             }
+        }
+        foreach (self::SHARED_TENANT_SUFFIXES as $rule) {
+            $rules[$rule] = true;
         }
 
         return self::$suffixRules = [$rules, $wildcards, $exceptions];

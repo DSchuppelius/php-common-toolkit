@@ -71,6 +71,11 @@ final class FeedParser {
             if (!$root instanceof SimpleXMLElement) {
                 throw new MalformedDocumentException('Feed ist kein gültiges XML-Dokument.');
             }
+            // Die Textsuche oben sieht nur ASCII-kompatible Kodierungen; ein Feed in UTF-16 zeigt seine Entities erst geparst.
+            $doctype = dom_import_simplexml($root)->ownerDocument?->doctype;
+            if ($doctype !== null && ($doctype->entities->length > 0 || stripos((string) $doctype->internalSubset, '<!ENTITY') !== false)) {
+                throw new MalformedDocumentException('Feed mit Entity-Deklarationen wird nicht gelesen.');
+            }
 
             $maxItems = max(1, $maxItems);
 

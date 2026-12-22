@@ -40,6 +40,14 @@ class XmlHelperDomTest extends BaseTestCase {
         $this->assertSame([], libxml_get_errors());
     }
 
+    public function test_dtd_in_utf16_is_rejected_after_parsing(): void {
+        $utf16 = static fn (string $xml): string => "\xFF\xFE" . mb_convert_encoding($xml, 'UTF-16LE', 'UTF-8');
+
+        $this->assertNull(XmlHelper::safeLoadDom($utf16('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY e "Expandiert">]><x>&e;</x>')));
+        $this->assertNull(XmlHelper::safeLoadDom($utf16('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x><x>1</x>')));
+        $this->assertSame('1', XmlHelper::safeLoadDom($utf16('<?xml version="1.0" encoding="UTF-16"?><x>1</x>'))?->documentElement?->textContent);
+    }
+
     public function test_escape_produces_xml_entities_only(): void {
         $this->assertSame('a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos; ä', XmlHelper::escape('a & b <c> "d" \'e\' ä'));
     }

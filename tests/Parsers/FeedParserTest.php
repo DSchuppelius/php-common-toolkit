@@ -171,6 +171,14 @@ XML;
         FeedParser::fromString('<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><rss><channel><title>&b;</title></channel></rss>');
     }
 
+    public function test_entity_declarations_in_utf16_are_refused_after_parsing(): void {
+        $utf16 = static fn (string $xml): string => "\xFF\xFE" . mb_convert_encoding($xml, 'UTF-16LE', 'UTF-8');
+
+        $this->assertNull(FeedParser::tryFromString($utf16('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE rss [<!ENTITY t "Expandiert">]><rss><channel><title>&t;</title></channel></rss>')));
+        $feed = FeedParser::tryFromString($utf16('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd"><rss><channel><title>Beispiel</title></channel></rss>'));
+        $this->assertInstanceOf(Feed::class, $feed, 'Eine DOCTYPE ohne Entities bleibt lesbar.');
+    }
+
     public function test_other_documents_are_refused(): void {
         $this->assertNull(FeedParser::tryFromString('<html><body>kein Feed</body></html>'));
         $this->assertNull(FeedParser::tryFromString('kein XML'));

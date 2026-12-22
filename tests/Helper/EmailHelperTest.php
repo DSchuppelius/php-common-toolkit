@@ -193,7 +193,7 @@ class EmailHelperTest extends BaseTestCase {
     }
 
     public function test_free_provider_list_covers_country_and_alias_domains(): void {
-        foreach (['gmx.com', 'posteo.net', 'magenta.de', 'aol.de', 'tuta.com', 'pm.me', 'yahoo.fr', 'outlook.at', 'hotmail.co.uk'] as $domain) {
+        foreach (['gmx.com', 'posteo.net', 'magenta.de', 'aol.de', 'tuta.com', 'pm.me', 'yahoo.fr', 'outlook.at', 'hotmail.co.uk', 'online.de', 'zoho.com', 'zohomail.com'] as $domain) {
             $this->assertTrue(EmailHelper::isFreeEmailProvider('person@' . $domain), $domain);
         }
         $this->assertTrue(EmailHelper::isFreeEmailProvider('person@GMX.COM'));

@@ -48,7 +48,7 @@ class EmailHelper {
         // 1&1 Mail & Media
         'web.de', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'gmx.eu', 'gmx.fr', 'mail.com', 'email.de',
         // Telekom, Vodafone, freenet und weitere aus Deutschland
-        't-online.de', 'magenta.de', 'vodafone.de', 'vodafonemail.de', 'arcor.de', 'freenet.de', 'mail.de',
+        't-online.de', 'magenta.de', 'vodafone.de', 'vodafonemail.de', 'arcor.de', 'freenet.de', 'mail.de', 'online.de',
         // Datenschutz-Anbieter
         'posteo.de', 'posteo.net', 'posteo.org', 'posteo.at', 'posteo.ch', 'posteo.eu', 'mailbox.org',
         'protonmail.com', 'protonmail.ch', 'proton.me', 'pm.me',
@@ -56,7 +56,7 @@ class EmailHelper {
         // Apple
         'icloud.com', 'me.com', 'mac.com',
         // Weitere international
-        'yandex.com', 'yandex.ru', 'mail.ru', 'zohomail.eu',
+        'yandex.com', 'yandex.ru', 'mail.ru', 'zoho.com', 'zohomail.com', 'zohomail.eu',
     ];
 
     /**

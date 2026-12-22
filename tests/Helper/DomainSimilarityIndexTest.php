@@ -109,6 +109,14 @@ class DomainSimilarityIndexTest extends BaseTestCase {
         $this->assertTrue($idn->check('xn--bcher-kva.example')->isKnown());
     }
 
+    public function test_tenants_of_a_shared_platform_are_separate_domains(): void {
+        $index = new DomainSimilarityIndex(['musterfirma.onmicrosoft.com']);
+
+        $this->assertTrue($index->check('mail.musterfirma.onmicrosoft.com')->isKnown());
+        $this->assertFalse($index->check('fremdfirma.onmicrosoft.com')->isKnown(), 'Ein fremder Tenant ist nicht dieselbe Domain.');
+        $this->assertTrue($index->check('musterflrma.onmicrosoft.com')->isSimilar(), 'Doppelgänger zwischen Tenants fallen auf.');
+    }
+
     public function test_completely_different_name_is_not_similar(): void {
         $result = $this->index->check('gartenbau-meier.example');
 

@@ -126,7 +126,9 @@ class XmlHelper extends HelperAbstract {
         $useInternalErrors = libxml_use_internal_errors(true);
         libxml_clear_errors();
         try {
-            return $document->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | $additionalFlags);
+            // Die Textsuche sieht nur ASCII-kompatible Kodierungen; in UTF-16 steht die DOCTYPE erst nach dem Parsen fest.
+            return $document->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | $additionalFlags)
+                && $document->doctype === null;
         } finally {
             libxml_clear_errors();
             libxml_use_internal_errors($useInternalErrors);

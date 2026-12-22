@@ -33,7 +33,7 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **mbox**: `MboxReader` splits mbox files (mboxrd quoting, LF/CRLF) into raw messages for the `EmlMessageParser`, streaming from file, stream or string as a generator, with limits for message size (skipped and reported) and message count
 - **Authentication-Results**: `AuthenticationResultsParser` reads `Authentication-Results` (RFC 8601) and `ARC-Authentication-Results` (RFC 8617) — comments, quoted strings, method versions, `reason=`, properties, `none`, and the Microsoft 365 form without authserv-id; `::selectTrusted()` returns the topmost header of your own server and never looks below it
 - **RSS and Atom**: `FeedParser::fromString()` / `::tryFromString()` reads RSS 0.9x/2.0, RSS 1.0 (RDF) and Atom 1.0 into `Entities\Feed\Feed` and `FeedItem` — plain-text titles and summaries, UTC dates, categories, size and item limits, no network and no entity declarations; links stay as the feed gives them
-- **Domains**: `DomainHelper` normalises domain names (UTS #46, Punycode both ways), finds public suffix and registrable domain (Public Suffix List, bundled) and builds the UTS #39 confusable skeleton; `DomainSimilarityIndex` finds look-alikes of many known domains (confusable characters, mixed scripts, `rn`/`m`, `vv`/`w`, `0`/`o`, `1`/`l`, hyphens, small edit distance, other TLD, known domain as subdomain) — offline, no network
+- **Domains**: `DomainHelper` normalises domain names (UTS #46, Punycode both ways), finds public suffix and registrable domain (Public Suffix List, bundled, plus shared tenant platforms such as `onmicrosoft.com`) and builds the UTS #39 confusable skeleton; `DomainSimilarityIndex` finds look-alikes of many known domains (confusable characters, mixed scripts, `rn`/`m`, `vv`/`w`, `0`/`o`, `1`/`l`, hyphens, small edit distance, other TLD, known domain as subdomain) — offline, no network
 
 ---
 
@@ -348,6 +348,7 @@ use CommonToolkit\Helper\Data\{DomainHelper, DomainSimilarityIndex};
 DomainHelper::normalize('Bücher.Example.');            // "xn--bcher-kva.example"
 DomainHelper::toUnicode('xn--bcher-kva.example');      // "bücher.example"
 DomainHelper::registrableDomain('shop.firma.co.uk');   // "firma.co.uk"
+DomainHelper::registrableDomain('x.firma.onmicrosoft.com'); // "firma.onmicrosoft.com" (SHARED_TENANT_SUFFIXES)
 DomainHelper::isMixedScript("f\u{0456}rma.example");  // true (kyrillisches і)
 
 $index = new DomainSimilarityIndex(['firma.de', 'kunde.example']);   // Skelette einmal berechnet
@@ -943,6 +944,21 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.24.0 — DOCTYPE nach dem Parsen, Tenants gemeinsamer Plattformen, Freemail
+
+- `XmlHelper::safeLoadDom()`/`safeLoadInto()` prüfen die DOCTYPE zusätzlich am geparsten Dokument. Die Suche nach
+  `<!DOCTYPE` im Rohtext sah nur ASCII-kompatible Kodierungen; ein Dokument in UTF-16 kam mit DOCTYPE und Entities
+  durch. `FeedParser` weist Entity-Deklarationen ebenso nach dem Parsen ab; eine DOCTYPE ohne Entities (RSS 0.91)
+  bleibt lesbar.
+- Neu: `DomainHelper::SHARED_TENANT_SUFFIXES` — Plattformen, unter denen jeder Kunde einen Tenant als Subdomain
+  führt und die die Public Suffix List nicht nennt (`onmicrosoft.com`, `mail.onmicrosoft.com`, `onmicrosoft.de`,
+  `sharepoint.com`, `zendesk.com`, `freshdesk.com`, `atlassian.net`). Sie gelten als private Suffixe.
+  **Verhaltensänderung:** `registrableDomain('firma.onmicrosoft.com')` ist `firma.onmicrosoft.com` statt
+  `onmicrosoft.com`, `publicSuffix()` entsprechend; `DomainSimilarityIndex` trennt die Tenants und findet
+  Doppelgänger zwischen ihnen.
+- `EmailHelper::isFreeEmailProvider()` kennt `online.de`, `zoho.com` und `zohomail.com`.
+- Signaturen bleiben unverändert.
 
 ### 2.23.0 — RSS/Atom, HR-Nummer aus Text, Mischtext in HTML-Elementen, Subadressen
 
