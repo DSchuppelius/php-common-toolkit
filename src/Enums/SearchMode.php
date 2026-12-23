@@ -18,4 +18,8 @@ enum SearchMode: string {
     case STARTS_WITH = 'starts_with';
     case ENDS_WITH = 'ends_with';
     case REGEX = 'regex';
+    /** Begriff am Wortanfang („Lara“ trifft „Laravel“, nicht „Kolara“). */
+    case WORD_START = 'word_start';
+    /** Begriff als ganzes Wort („Lara“ trifft nur „Lara“). */
+    case WORD = 'word';
 }

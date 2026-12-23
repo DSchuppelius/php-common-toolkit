@@ -50,6 +50,15 @@ class TaxNumberHelper {
         'TH' => ['code' => '4',  'name' => 'Thüringen',              'format' => 'FFF/BBB/UUUUP'],
     ];
 
+    /** Schreibweise mit Schrägstrichen: FF(F)/BBB(B)/UUUU(P). */
+    private const ST_NR_SLASHED = '/(?<![\d\/.,])\d{2,4}\h?\/\h?\d{3,4}\h?\/\h?\d{4,5}(?![\d\/])/u';
+
+    /**
+     * Beschriftete Steuernummer; die festen Schreibweisen vor der freien Folge,
+     * damit eine angehängte Zahl („21 815 08150 12 Seiten“) nicht mitzählt.
+     */
+    private const ST_NR_LABELED = '/(?<![\p{L}])(?:Steuer|St\.?)\h?-?\h?(?:Nr\.?|Nummer)(?![\p{L}])\s*[:.#]?\s*(?<value>(?:\d{2,4}\h?\/\h?\d{3,4}\h?\/\h?\d{4,5}|\d{2,4}\h\d{3,4}\h\d{4,5}|\d{10,13})(?![\d\/])|\d[\d\h\/]{8,16}\d(?!\d))/iu';
+
     /**
      * Prüft, ob eine Steuer-Identifikationsnummer (IdNr) ein gültiges Format hat.
      *
@@ -184,6 +193,57 @@ class TaxNumberHelper {
         }
 
         return true;
+    }
+
+    /**
+     * Steuernummern in freiem Text (Rechnungsfuß, Briefkopf) in der Schreibweise
+     * des Textes, in Reihenfolge des Auftretens; dieselbe Ziffernfolge zählt
+     * einmal (erste Fundstelle). Den Vergleichswert liefert {@see normalize()}.
+     *
+     * Hinter einer Beschriftung („Steuernummer“, „Steuer-Nr.“, „St.-Nr.“,
+     * „StNr“) zählen die üblichen Schreibweisen „21/815/08150“, „21 815 08150“
+     * und 10 bis 13 Ziffern am Stück, sonst jede Folge aus Ziffern, Leerzeichen
+     * und Schrägstrichen mit 10 bis 13 Ziffern. „Umsatzsteuer-Nr.“ ist keine
+     * Beschriftung — gemeint ist meist die USt-IdNr. Ohne Beschriftung
+     * (`$requireLabel = false`) kommt nur die Schreibweise mit Schrägstrichen
+     * hinzu; Ziffernblöcke mit Leerzeichen sind ohne Beschriftung Beträge,
+     * Telefon- oder Kundennummern.
+     *
+     * @return list<string>
+     */
+    public static function extractStNrs(?string $text, bool $requireLabel = true): array {
+        if ($text === null || $text === '') {
+            return [];
+        }
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_scrub($text, 'UTF-8');
+        }
+
+        $found = [];
+        if (preg_match_all(self::ST_NR_LABELED, $text, $labeled, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) > 0) {
+            foreach ($labeled as $match) {
+                $found[] = $match['value'];
+            }
+        }
+        if (!$requireLabel && preg_match_all(self::ST_NR_SLASHED, $text, $slashed, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) > 0) {
+            foreach ($slashed as $match) {
+                $found[] = $match[0];
+            }
+        }
+        usort($found, static fn (array $a, array $b): int => $a[1] <=> $b[1]);
+
+        $result = [];
+        $seen = [];
+        foreach ($found as [$raw]) {
+            $raw = trim($raw);
+            $normalized = self::normalize($raw);
+            if (!isset($seen[$normalized]) && self::isStNr($raw)) {
+                $seen[$normalized] = true;
+                $result[] = $raw;
+            }
+        }
+
+        return $result;
     }
 
     /**

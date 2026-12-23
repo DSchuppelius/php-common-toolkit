@@ -112,12 +112,27 @@ class EntryPointsTest extends BaseTestCase {
         $this->assertSame(StringHelper::parseLineToValues("a;\"Zeile 1\nZeile 2\";b", ';'), StringHelper::extractFields("a;\"Zeile 1\nZeile 2\";b", ';', multiLineReplacement: "\n"));
     }
 
-    /** Gemischt gewrappte Zeilen liest nur der Tokenizer; die Normalisierung von extractFields() lehnt sie ab. */
-    public function test_extract_fields_rejects_mixed_wrapping_that_the_tokenizer_reads(): void {
+    /**
+     * Eine ganz umwickelte Zeile (N26/Penta/Finom) ist nach RFC 4180 EIN Feld;
+     * sein Inhalt ist das innere CSV. Bis v2.24.0 zerfiel sie am `"",` in
+     * Bruchstücke, und extractFields() lehnte sie ab.
+     */
+    public function test_line_wrapped_export_is_one_field_holding_the_inner_csv(): void {
         $line = '"Datum,""Empfänger"",""Betrag"""';
 
-        $this->assertCount(2, StringHelper::parseLineToFields($line, ',', '"'));
-        $this->expectException(RuntimeException::class);
-        StringHelper::extractFields($line, ',');
+        $this->assertSame([$line], StringHelper::parseLineToFields($line, ',', '"'));
+        $this->assertSame(['Datum,"Empfänger","Betrag"'], StringHelper::parseLineToValues($line, ','));
+        $this->assertSame(['Datum,""Empfänger"",""Betrag""'], StringHelper::extractFields($line, ','));
+    }
+
+    /** Ein escaptes Paar direkt vor dem Trennzeichen schließt das Feld nicht (bis v2.24.0: Wurf am Feldende). */
+    public function test_escaped_pair_before_delimiter_stays_content(): void {
+        $this->assertSame(['x', '"Artikel ""A""; rot"', 'y'], StringHelper::parseLineToFields('x;"Artikel ""A""; rot";y', ';', '"'));
+        $this->assertSame(['x', 'Artikel "A"; rot', 'y'], StringHelper::parseLineToValues('x;"Artikel ""A""; rot";y', ';'));
+        $this->assertSame(['a";b'], StringHelper::parseLineToValues('"a"";b"', ';'));
+        $this->assertSame(['a', 'x"', 'b'], StringHelper::parseLineToValues('a;"x""";b', ';'));
+        // Mehrfach gewrappte Felder schließen weiter an jeder Folge
+        $this->assertSame(['""60,00""', 'x'], StringHelper::parseLineToFields('""60,00"";x', ';', '"'));
+        $this->assertSame(['""""abc"""', 'x'], StringHelper::parseLineToFields('""""abc""";x', ';', '"'));
     }
 }

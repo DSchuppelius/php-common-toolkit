@@ -70,6 +70,16 @@ class VatNumberHelper {
     ];
 
     /**
+     * Fundstellen für {@see extractVatIds()}: ab jeder Wortgrenze vor zwei
+     * Großbuchstaben die Kennung und bis zu acht Gruppen aus Ziffern und
+     * Großbuchstaben. Ein Bindestrich trennt nur hinter der reinen Buchstabenkennung.
+     */
+    private const VAT_WINDOW = '/(?<![\p{L}\p{N}])(?=((?:[A-Z]{2,3}[\h.\-]{1,3}|[A-Z]{2})[A-Z0-9]+(?:[\h.]{1,3}[A-Z0-9]+){0,7}))/u';
+
+    /** Grobe Form einer Kennung ohne Muster: Länderkennung, optional ein Buchstabe, eine Ziffer, 6 bis 14 Zeichen. */
+    private const VAT_UNKNOWN_SHAPE = '/^([A-Z]{2})(?=[A-Z0-9]{6,14}$)[A-Z]?[0-9][A-Z0-9]*$/';
+
+    /**
      * Prüft, ob eine USt-ID ein gültiges Format hat.
      *
      * @param string|null $vatId Die zu prüfende USt-ID.
@@ -279,6 +289,111 @@ class VatNumberHelper {
      */
     public static function getSupportedCountries(): array {
         return array_keys(self::VAT_PATTERNS);
+    }
+
+    /**
+     * USt-IdNr. in freiem Text (PDF-, OCR- oder Mailtext), normalisiert, ohne
+     * Dubletten, in Reihenfolge des Auftretens.
+     *
+     * Gesucht wird ab jeder Wortgrenze vor zwei Großbuchstaben, also auch
+     * überlappend: Ein Wort davor („RECHNUNG DE…“, „MWST CHE-…“) verschluckt die
+     * Nummer nicht. Gruppen dürfen durch Leerzeichen oder Punkte getrennt sein,
+     * ein Bindestrich nur hinter der Länderkennung („CHE-123.456.789 MWST“,
+     * „DE-123456789“); geht es mit Bindestrich oder Schrägstrich weiter
+     * („DE-2026-08150“, „…/01“), ist es eine Beleg- oder Aktennummer. Je Fundstelle
+     * zählt die längste Gruppenfolge mit gültigem Format. Eine angehängte Ziffer
+     * oder ein Großbuchstabe ohne Trenner macht sie ungültig, ein angehängter
+     * Kleinbuchstabe nicht (zusammengeklebter PDF-Text). Die Länderkennung muss
+     * groß geschrieben sein.
+     *
+     * @param bool $strict Zusätzlich die Prüfziffer prüfen ({@see validateVatId()}).
+     * @param bool $unknownCountries Auch Kennungen von Ländern ohne Muster im Toolkit
+     *                               nach grober Form (Kennung, optional ein Buchstabe, Ziffer,
+     *                               6 bis 14 Zeichen) — für schon eingegrenzte Bereiche wie das
+     *                               Feld hinter der Beschriftung, nicht für ganze Texte. Dazu zählt
+     *                               auch die Schweizer UID ohne MWST/TVA/IVA. Diese Treffer stehen
+     *                               hinter den geprüften und ohne Prüfziffer.
+     * @return list<string>
+     */
+    public static function extractVatIds(?string $text, bool $strict = false, bool $unknownCountries = false): array {
+        return self::scanVatIds($text, $strict, $unknownCountries, null);
+    }
+
+    /**
+     * Erste USt-IdNr. im Text wie bei {@see extractVatIds()}; eine geprüfte
+     * Kennung geht einer mit unbekanntem Land vor, auch wenn sie später steht.
+     */
+    public static function extractVatId(?string $text, bool $strict = false, bool $unknownCountries = false): ?string {
+        return self::scanVatIds($text, $strict, $unknownCountries, 1)[0] ?? null;
+    }
+
+    /** @return list<string> */
+    private static function scanVatIds(?string $text, bool $strict, bool $unknownCountries, ?int $limit): array {
+        if ($text === null || $text === '') {
+            return [];
+        }
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_scrub($text, 'UTF-8');
+        }
+        if (preg_match_all(self::VAT_WINDOW, $text, $matches, PREG_OFFSET_CAPTURE) < 1) {
+            return [];
+        }
+
+        $known = [];
+        $unknown = [];
+        foreach ($matches[1] as [$window, $offset]) {
+            $after = mb_strcut($text, $offset + strlen($window), 4, 'UTF-8');
+            // Geht es mit Bindestrich oder Schrägstrich weiter, ist es eine Beleg- oder Aktennummer.
+            if (preg_match('/^[\-\/][A-Z0-9]/', $after) === 1) {
+                continue;
+            }
+            $tokens = preg_split('/[\h.\-]+/u', $window, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            // Ein Großbuchstabe vor Kleinbuchstaben ist der Anfang des nächsten Wortes („…788Amtsgericht“).
+            $trimmed = $tokens;
+            if (preg_match('/^\p{Ll}/u', $after) === 1 && preg_match('/[A-Z]$/', (string) end($tokens)) === 1) {
+                $last = substr((string) array_pop($trimmed), 0, -1);
+                if ($last !== '') {
+                    $trimmed[] = $last;
+                }
+            }
+            $isKnown = static fn (string $vatId): bool => self::isVatId($vatId);
+            $candidate = self::longestPrefix($tokens, $isKnown) ?? ($trimmed !== $tokens ? self::longestPrefix($trimmed, $isKnown) : null);
+            if ($candidate !== null) {
+                if (!$strict || self::validateVatId($candidate, true)) {
+                    $known[$candidate] = true;
+                    if ($limit !== null && count($known) >= $limit) {
+                        break;
+                    }
+                }
+
+                continue;
+            }
+            if ($unknownCountries) {
+                $candidate = self::longestPrefix($trimmed, static fn (string $vatId): bool => preg_match(self::VAT_UNKNOWN_SHAPE, $vatId, $shape) === 1 && !isset(self::VAT_PATTERNS[$shape[1]]));
+                if ($candidate !== null) {
+                    $unknown[$candidate] = true;
+                }
+            }
+        }
+
+        return array_map('strval', array_keys($known + $unknown));
+    }
+
+    /**
+     * Längste Folge der ersten Gruppen, die `$accepts` annimmt.
+     *
+     * @param list<string> $tokens
+     * @param callable(string): bool $accepts
+     */
+    private static function longestPrefix(array $tokens, callable $accepts): ?string {
+        for ($n = count($tokens); $n >= 1; $n--) {
+            $candidate = implode('', array_slice($tokens, 0, $n));
+            if ($accepts($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     // ========================================

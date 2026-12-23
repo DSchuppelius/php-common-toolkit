@@ -37,6 +37,10 @@
     "maxmind-db/reader": "^1.11",
     "symfony/process": "^6.4 || ^7.0 || ^8.0"
   },
+  "suggest": {
+    "ext-gd": "Bilder schwärzen (ImageRedactHelper)",
+    "ext-exif": "EXIF-Drehung von JPEG vor dem Schwärzen anwenden (ImageRedactHelper)"
+  },
   "autoload-dev": {
     "psr-4": {
       "Tests\\": "tests/"

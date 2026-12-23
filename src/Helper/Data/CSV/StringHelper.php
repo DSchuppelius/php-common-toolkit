@@ -654,7 +654,6 @@ final class StringHelper extends BaseStringHelper {
         $result = [];
         $current = '';
         $inQuotes = false;
-        $quoteRun = 0;
         $openedAt = -1;
         $len = strlen($line);
         // Leerraum außerhalb der Enclosures — ohne das Trennzeichen selbst (Tab-CSV).
@@ -668,11 +667,9 @@ final class StringHelper extends BaseStringHelper {
             $current .= $char;
 
             if ($char === $enclosure) {
-                $quoteRun++;
                 $onlySpaceBefore = $outerSpace !== '' && trim(substr($current, 0, -1), $outerSpace) === '';
                 if (!$inQuotes && ($prev === '' || $prev === $delimiter || $onlySpaceBefore)) {
                     $inQuotes = true;
-                    $quoteRun = 1;
                     $openedAt = $i;
                     continue;
                 }
@@ -682,14 +679,16 @@ final class StringHelper extends BaseStringHelper {
                 // Adressfelder). Ohne diese Unterscheidung endet das Feld schon
                 // am ersten inneren Umbruch — bei '"""ROOM 02, 21/F,""\n12345"'
                 // gilt der Rest dann als unquotiert und die Zeile als ungültig.
-                $closesField = $next === $delimiter
-                    || $next === ''
-                    || (($next === "\r" || $next === "\n") && trim(substr($line, $i + 1)) === '')
-                    || ($inQuotes && self::closesBeforeOuterSpace($line, $i, $openedAt, $delimiter, $enclosure, $outerSpace));
+                $closesField = $inQuotes && (
+                    (($next === $delimiter
+                        || $next === ''
+                        || (($next === "\r" || $next === "\n") && trim(substr($line, $i + 1)) === ''))
+                        && self::closingRun($line, $i, $openedAt, $enclosure))
+                    || self::closesBeforeOuterSpace($line, $i, $openedAt, $delimiter, $enclosure, $outerSpace)
+                );
 
-                if ($inQuotes && $closesField) {
+                if ($closesField) {
                     $inQuotes = false;
-                    $quoteRun = 0;
                     continue;
                 }
                 // Einzelnes Quote DIREKT nach einem Delimiter im gequoteten Feld,
@@ -732,13 +731,9 @@ final class StringHelper extends BaseStringHelper {
 
     /**
      * Schließt das Enclosure bei $i das Feld, obwohl bis zum Trennzeichen
-     * (bzw. Zeilenende) noch Leerraum folgt (`"a"  ;b`)?
-     *
-     * Nur bei ungerader Quote-Folge seit dem öffnenden Enclosure: Das zweite
-     * Quote eines escapten Paares ("") steht an gerader Stelle und bleibt
-     * Inhalt — `"Er sagte ""Hallo"" , dann"` ist EIN Feld. Doppelt gewrappte
-     * Felder (`""60,00""`) schließen unverändert über das unmittelbar folgende
-     * Trennzeichen.
+     * (bzw. Zeilenende) noch Leerraum folgt (`"a"  ;b`)? Es gilt dieselbe
+     * Paritätsregel wie am Trennzeichen ({@see closingRun()}):
+     * `"Er sagte ""Hallo"" , dann"` ist EIN Feld.
      */
     private static function closesBeforeOuterSpace(string $line, int $i, int $openedAt, string $delimiter, string $enclosure, string $outerSpace): bool {
         $next = $line[$i + 1] ?? '';
@@ -751,12 +746,35 @@ final class StringHelper extends BaseStringHelper {
             return false;
         }
 
-        $run = 0;
-        for ($j = $i; $j > $openedAt && $line[$j] === $enclosure; $j--) {
-            $run++;
+        return self::closingRun($line, $i, $openedAt, $enclosure);
+    }
+
+    /**
+     * Ist das Enclosure bei $i das schließende — oder das zweite Zeichen eines
+     * escapten Paares ("")?
+     *
+     * Öffnet das Feld nach RFC 4180 (ungerade Quote-Folge: `"a`, `"""a`),
+     * schließt nur eine ungerade Folge; eine gerade ist escapter Inhalt. Bis
+     * v2.24.0 schloss jedes Enclosure vor dem Trennzeichen das Feld —
+     * `"Artikel ""A""; rot"` zerfiel am `;` im Text. Mehrfach gewrappte Felder
+     * (gerade öffnend: `""60,00""`, `""""abc"""`) schließen wie bisher an jeder
+     * Folge, ebenso ein Feld nur aus Enclosures.
+     */
+    private static function closingRun(string $line, int $i, int $openedAt, string $enclosure): bool {
+        $trailing = 0;
+        for ($j = $i; $j >= $openedAt && $line[$j] === $enclosure; $j--) {
+            $trailing++;
+        }
+        if ($j < $openedAt) {
+            return true;
         }
 
-        return $run % 2 === 1;
+        $opening = 0;
+        for ($k = $openedAt; $line[$k] === $enclosure; $k++) {
+            $opening++;
+        }
+
+        return $opening % 2 === 0 || $trailing % 2 === 1;
     }
 
     /**

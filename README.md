@@ -33,6 +33,8 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **mbox**: `MboxReader` splits mbox files (mboxrd quoting, LF/CRLF) into raw messages for the `EmlMessageParser`, streaming from file, stream or string as a generator, with limits for message size (skipped and reported) and message count
 - **Authentication-Results**: `AuthenticationResultsParser` reads `Authentication-Results` (RFC 8601) and `ARC-Authentication-Results` (RFC 8617) — comments, quoted strings, method versions, `reason=`, properties, `none`, and the Microsoft 365 form without authserv-id; `::selectTrusted()` returns the topmost header of your own server and never looks below it
 - **RSS and Atom**: `FeedParser::fromString()` / `::tryFromString()` reads RSS 0.9x/2.0, RSS 1.0 (RDF) and Atom 1.0 into `Entities\Feed\Feed` and `FeedItem` — plain-text titles and summaries, UTC dates, categories, size and item limits, no network and no entity declarations; links stay as the feed gives them
+- **Invoice Text**: `VatNumberHelper::extractVatIds()`, `TaxNumberHelper::extractStNrs()` and `AddressHelper::extractBlocks()` find VAT IDs, German tax numbers and address blocks in extracted text; `CompanyNameHelper` recognises legal forms as word sequences and compares or finds company names; `StringHelper::matchingKeywords()` with word-start and whole-word modes
+- **Line Diff and Redaction**: `DiffHelper::lines()` / `::sequence()` (LCS with a cell limit), `Media\ImageRedactHelper::redact()` blacks out regions in JPEG, PNG and WebP after applying the EXIF orientation (needs `ext-gd`)
 - **Domains**: `DomainHelper` normalises domain names (UTS #46, Punycode both ways), finds public suffix and registrable domain (Public Suffix List, bundled, plus shared tenant platforms such as `onmicrosoft.com`) and builds the UTS #39 confusable skeleton; `DomainSimilarityIndex` finds look-alikes of many known domains (confusable characters, mixed scripts, `rn`/`m`, `vv`/`w`, `0`/`o`, `1`/`l`, hyphens, small edit distance, other TLD, known domain as subdomain) — offline, no network
 
 ---
@@ -944,6 +946,37 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.25.0 — Angaben aus Rechnungstext, Firmennamen, Zeilendiff, Bilder schwärzen
+
+- `SearchMode::WORD_START` (Wortanfang) und `SearchMode::WORD` (ganzes Wort) für `StringHelper::containsKeyword()`:
+  Wortgrenzen nach Unicode-Buchstaben und -Ziffern, Leerraum im Begriff trifft jeden Leerraum (auch Zeilenumbrüche).
+  Neu: `StringHelper::matchingKeywords()` liefert die getroffenen Begriffe (getrimmt, ohne Dubletten, in
+  Eingabereihenfolge, optional mit Mindestlänge).
+- Neu: `VatNumberHelper::extractVatIds()` und `::extractVatId()` finden USt-IdNr. in freiem Text, überlappend
+  gesucht und tolerant gegen Leerzeichen, Punkte und Bindestrich nach dem Länderpräfix („DE 123 456 788“,
+  „CHE-123.456.789 MWST“); normalisiert, ohne Dubletten, mit `$strict` nur mit gültiger Prüfziffer, mit
+  `$unknownCountries` auch in der Form unbekannter Länder. Fortsetzungen mit `-` oder `/` (Beleg- und
+  Aktenzeichen) zählen nicht.
+- Neu: `TaxNumberHelper::extractStNrs()` findet beschriftete Steuernummern („Steuer-Nr.“, „St.-Nr.“, „Steuernummer“,
+  „Steuer-Nummer“), ohne `$requireLabel` auch unbeschriftete mit Schrägstrichen; Ergebnis ist die Liste der
+  Schreibweisen im Text, je Ziffernfolge einmal (Vergleichswert über `normalize()`).
+- Neu: `Helper\Data\CompanyNameHelper` (`normalize()`, `legalForm()`, `stripLegalForm()`, `coreTokens()`,
+  `sameCompany()`, `tokensMatch()`, `mentionedIn()`): Rechtsformen werden als Wortfolge erkannt (GmbH & Co. KG,
+  UG (haftungsbeschränkt), e. K., e. V., PartG mbB, KGaA, Ges.m.b.H., S.à r.l., Ltd., Inc. u. a.); Kurzformen wie
+  AG, KG oder SE nur am Namensende. Eigene Füllwörter übergibt der Aufrufer.
+- Neu: `Helper\Data\AddressHelper::extractBlocks()` findet Anschriftenblöcke (Name, Straße, PLZ, Ort, Land) in
+  Textzeilen, als Absenderzeile oder untereinander; PLZ geprüft mit `PostalCodeHelper`, Land aus Präfix („D-“,
+  „CH-“), Folgezeile oder Segment nach dem Ort.
+- Neu: `Helper\Data\DiffHelper` mit `lines()` (Zeilendiff zweier Texte) und `sequence()` (Opcodes mit Indizes für
+  beliebige Folgen); LCS mit Obergrenze für die Rechenzellen, darüber grob (alles weg, alles neu).
+- Neu: `Helper\Media\ImageRedactHelper::redact()` schwärzt relative Rechtecke in JPEG, PNG und WebP, wendet bei JPEG
+  vorher die EXIF-Drehung an und kodiert neu (Metadaten entfallen); `null`, wenn das Bild nicht lesbar ist oder GD
+  fehlt. `ext-gd` und `ext-exif` stehen unter `suggest`.
+- **Verhaltensänderung CSV:** Ein escaptes Paar vor dem Trennzeichen schließt das Feld nicht mehr
+  (`"Artikel ""A""; rot"` ist ein Feld), ganz umwickelte Exportzeilen (`"Datum,""Empfänger"",""Betrag"""`) sind
+  nach RFC 4180 ein Feld mit dem inneren CSV als Inhalt. Mehrfach gewrappte Felder (`""60,00""`) schließen wie bisher.
+- Signaturen bestehender Methoden bleiben unverändert.
 
 ### 2.24.0 — DOCTYPE nach dem Parsen, Tenants gemeinsamer Plattformen, Freemail
 

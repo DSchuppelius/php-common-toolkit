@@ -1961,9 +1961,13 @@ class StringHelper {
     /**
      * Überprüft, ob ein String ein bestimmtes Schlüsselwort enthält.
      *
+     * WORD_START und WORD setzen Unicode-Wortgrenzen wie {@see replaceWords()}
+     * (Buchstaben und Ziffern zählen zum Wort, Bindestrich und Satzzeichen nicht);
+     * Leerraum im Begriff passt auf beliebigen Leerraum, auch einen Zeilenumbruch.
+     *
      * @param string $haystack Der zu durchsuchende String.
      * @param array<string>|string $keywords Ein Array oder ein einzelner String mit den Schlüsselwörtern.
-     * @param SearchMode $mode Der Suchmodus (EXACT, CONTAINS, STARTS_WITH, ENDS_WITH, REGEX).
+     * @param SearchMode $mode Der Suchmodus (EXACT, CONTAINS, STARTS_WITH, ENDS_WITH, REGEX, WORD_START, WORD).
      * @param bool $caseSensitive Optional: Groß-/Kleinschreibung beachten (Standard: false).
      * @return bool True, wenn eines der Schlüsselwörter gefunden wurde, sonst false.
      */
@@ -1986,6 +1990,7 @@ class StringHelper {
                 SearchMode::STARTS_WITH => str_starts_with($h, $k),
                 SearchMode::ENDS_WITH => str_ends_with($h, $k),
                 SearchMode::REGEX => @preg_match($k, $haystack) === 1,
+                SearchMode::WORD_START, SearchMode::WORD => self::containsWord($haystack, $keyword, $mode === SearchMode::WORD, $caseSensitive),
             };
 
             if ($found) {
@@ -1994,6 +1999,48 @@ class StringHelper {
         }
 
         return false;
+    }
+
+    /**
+     * Welche der Begriffe trifft der Text? Begriffe werden getrimmt, kürzere
+     * als `$minLength` Zeichen und Dubletten entfallen; die Reihenfolge bleibt
+     * die der Eingabe. Wirft nie: Ein ungültiges Muster (REGEX) oder ungültiges
+     * UTF-8 ergibt keinen Treffer, Nicht-Text-Werte werden übergangen.
+     *
+     * @param array<mixed> $keywords Suchbegriffe.
+     * @param int $minLength Mindestlänge eines Begriffs in Zeichen (mb_strlen).
+     * @return list<string> Die getroffenen Begriffe in getrimmter Form.
+     */
+    public static function matchingKeywords(string $haystack, array $keywords, SearchMode $mode = SearchMode::CONTAINS, bool $caseSensitive = false, int $minLength = 0): array {
+        $found = [];
+        $seen = [];
+        foreach ($keywords as $keyword) {
+            if (!is_string($keyword)) {
+                continue;
+            }
+            $keyword = trim($keyword);
+            if ($keyword === '' || isset($seen[$keyword]) || mb_strlen($keyword) < $minLength) {
+                continue;
+            }
+            $seen[$keyword] = true;
+            if (self::containsKeyword($haystack, $keyword, $mode, $caseSensitive)) {
+                $found[] = $keyword;
+            }
+        }
+
+        return $found;
+    }
+
+    /** Begriff ab einer Wortgrenze, mit `$whole` auch bis zu einer. */
+    private static function containsWord(string $haystack, string $keyword, bool $whole, bool $caseSensitive): bool {
+        $parts = preg_split('/\s+/u', trim($keyword), -1, PREG_SPLIT_NO_EMPTY);
+        if ($parts === false || $parts === []) {
+            return false;
+        }
+        $body = implode('\s+', array_map(static fn (string $part): string => preg_quote($part, '/'), $parts));
+        $pattern = '/(?<![\p{L}\p{N}])' . $body . ($whole ? '(?![\p{L}\p{N}])' : '') . '/u' . ($caseSensitive ? '' : 'i');
+
+        return @preg_match($pattern, $haystack) === 1;
     }
 
     /**
