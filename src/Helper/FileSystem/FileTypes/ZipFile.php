@@ -25,6 +25,11 @@ use ZipArchive;
  * laufende Nummer (1-basiert), nie über seinen Namen: Eintragsnamen sind
  * Nutzdaten (etwa Mailbetreffe in einem Postfach-Export). Lokale Pfade von
  * Archiv-, Quell- und Zieldateien bleiben in den Meldungen.
+ *
+ * Ausnahme: Scheitert ein Archiv an seinem Inhalt (beschädigt, Zip-Slip,
+ * unlesbarer Eintrag), nennt nur die Exception das Archiv, die Fehlerzeile im
+ * Log nicht. Auch der Name eines Archivs stammt oft vom Absender (hochgeladene
+ * Datei, Mailanhang); welche Datei es war, weiß der Aufrufer.
  */
 class ZipFile extends HelperAbstract {
     /** @var array<string> Gültige MIME-Types für ZIP-Dateien */
@@ -221,7 +226,7 @@ class ZipFile extends HelperAbstract {
 
         $zip = new ZipArchive;
         if ($zip->open($file) !== true) {
-            self::logErrorAndThrow(Exception::class, "Fehler beim Öffnen der ZIP-Datei: $file");
+            self::rejectArchive(Exception::class, 'Fehler beim Öffnen der ZIP-Datei', $file);
         }
 
         if (!Folder::exists($destinationFolder)) {
@@ -253,9 +258,10 @@ class ZipFile extends HelperAbstract {
             // Zip-Slip-Prüfung: Ist der Zielpfad innerhalb des Zielverzeichnisses?
             if (!str_starts_with($targetPathReal, $destinationReal)) {
                 $zip->close();
-                self::logErrorAndThrow(
+                self::rejectArchive(
                     InvalidArgumentException::class,
-                    "Zip-Slip-Angriff erkannt! Eintrag $number versucht außerhalb des Zielverzeichnisses zu schreiben: $file"
+                    "Zip-Slip-Angriff erkannt! Eintrag $number versucht außerhalb des Zielverzeichnisses zu schreiben",
+                    $file
                 );
             }
 
@@ -305,7 +311,7 @@ class ZipFile extends HelperAbstract {
             $content = @$zip->getFromIndex($i);
             if ($content === false) {
                 $zip->close();
-                self::logErrorAndThrow(Exception::class, "Fehler beim Lesen von Eintrag $number aus $file");
+                self::rejectArchive(Exception::class, "Fehler beim Lesen von Eintrag $number", $file);
             }
 
             // … und zusätzlich die tatsächliche Größe zählen.
@@ -452,7 +458,7 @@ class ZipFile extends HelperAbstract {
 
                 $content = @$zip->getFromIndex($i);
                 if ($content === false) {
-                    self::logErrorAndThrow(Exception::class, "Fehler beim Lesen von Eintrag $number" . ($document !== null ? " aus $document" : ''));
+                    self::rejectArchive(Exception::class, "Fehler beim Lesen von Eintrag $number", $document);
                 }
 
                 // … und zusätzlich die tatsächliche Größe zählen.
@@ -485,6 +491,20 @@ class ZipFile extends HelperAbstract {
         self::logError($message);
 
         throw new DocumentLimitExceededException($message, $kind, $limit, $actual, $document);
+    }
+
+    /**
+     * Ein Archiv scheitert an seinem Inhalt: die Fehlerzeile ohne das Archiv,
+     * die Exception mit ihm (siehe Klassenbeschreibung).
+     *
+     * @param class-string<Exception> $exceptionClass
+     * @param string|null $archive Pfad oder Name des Archivs; null, wenn es keinen gibt (Binärstring).
+     * @throws Exception
+     */
+    private static function rejectArchive(string $exceptionClass, string $message, ?string $archive): never {
+        self::logError($message);
+
+        throw new $exceptionClass($archive === null ? $message : "$message: $archive");
     }
 
     /**
@@ -757,17 +777,18 @@ class ZipFile extends HelperAbstract {
             return true;
         }
 
-        // Fehlercodes besser behandeln
+        // Fehlercodes besser behandeln; ohne den Pfad, den kennt der Aufrufer
+        // (siehe Klassenbeschreibung)
         $errorMessages = [
-            ZipArchive::ER_NOZIP => "Die Datei ist keine gültige ZIP-Datei: $file",
-            ZipArchive::ER_INCONS => "Das ZIP-Archiv ist inkonsistent: $file",
-            ZipArchive::ER_MEMORY => "Speicherproblem beim Öffnen des ZIP-Archivs: $file",
-            ZipArchive::ER_READ => "Fehler beim Lesen des ZIP-Archivs: $file",
-            ZipArchive::ER_CRC => "CRC-Fehler im ZIP-Archiv: $file",
-            ZipArchive::ER_OPEN => "Fehler beim Öffnen des ZIP-Archivs: $file",
+            ZipArchive::ER_NOZIP => 'Die Datei ist keine gültige ZIP-Datei',
+            ZipArchive::ER_INCONS => 'Das ZIP-Archiv ist inkonsistent',
+            ZipArchive::ER_MEMORY => 'Speicherproblem beim Öffnen des ZIP-Archivs',
+            ZipArchive::ER_READ => 'Fehler beim Lesen des ZIP-Archivs',
+            ZipArchive::ER_CRC => 'CRC-Fehler im ZIP-Archiv',
+            ZipArchive::ER_OPEN => 'Fehler beim Öffnen des ZIP-Archivs',
         ];
 
-        $errorMessage = $errorMessages[$result] ?? "Unbekannter Fehler beim Öffnen der ZIP-Datei: $file";
+        $errorMessage = $errorMessages[$result] ?? 'Unbekannter Fehler beim Öffnen der ZIP-Datei';
         return self::logErrorAndReturn(false, $errorMessage);
     }
 
@@ -792,7 +813,7 @@ class ZipFile extends HelperAbstract {
         $result = $zip->open($file);
 
         if ($result !== true) {
-            self::logErrorAndThrow(Exception::class, "Fehler beim Öffnen der ZIP-Datei: $file (Code: $result)");
+            self::rejectArchive(Exception::class, "Fehler beim Öffnen der ZIP-Datei (Code: $result)", $file);
         }
 
         $contents = [];

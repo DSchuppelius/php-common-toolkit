@@ -14,7 +14,7 @@ use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Helper\FileSystem\FileTypes\ZipFile;
 use CommonToolkit\Helper\FileSystem\Folder;
 use ERRORToolkit\LoggerRegistry;
-use Psr\Log\AbstractLogger;
+use Psr\Log\{AbstractLogger, LogLevel};
 use Stringable;
 use Tests\Contracts\BaseTestCase;
 use Throwable;
@@ -27,6 +27,9 @@ use ZipArchive;
 class ZipFileEntryNamesTest extends BaseTestCase {
     /** Erfundener Betreff; darf in keiner Meldung stehen. */
     private const SECRET = 'Betreff Kündigung Erika Beispiel';
+
+    /** Erfundener Archivname vom Absender; nur die Exception darf ihn nennen. */
+    private const ARCHIVE = 'Kontoauszug Max Muster 2026';
 
     private string $tempDir;
 
@@ -129,6 +132,52 @@ class ZipFileEntryNamesTest extends BaseTestCase {
     }
 
     /**
+     * Scheitert ein Archiv an seinem Inhalt, nennt die Exception das Archiv,
+     * die Fehlerzeile im Log nicht: Auch sein Name stammt oft vom Absender.
+     */
+    public function test_archive_failing_on_its_content_is_named_in_the_exception_not_in_the_log(): void {
+        $slip = $this->tempDir . DIRECTORY_SEPARATOR . self::ARCHIVE . ' slip.zip';
+        file_put_contents($slip, $this->rawArchive(['ok.eml' => 'a', '../../b.eml' => 'b']));
+        $broken = $this->tempDir . DIRECTORY_SEPARATOR . self::ARCHIVE . ' kaputt.zip';
+        file_put_contents($broken, 'keine ZIP-Datei');
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel';
+
+        $cases = [
+            'Zip-Slip' => [$slip, static fn () => ZipFile::extract($slip, $target, false)],
+            'extract beschädigt' => [$broken, static fn () => ZipFile::extract($broken, $target, false)],
+            'listContents beschädigt' => [$broken, static fn () => ZipFile::listContents($broken)],
+        ];
+        if (ZipFile::supportsEncryption()) {
+            $locked = $this->tempDir . DIRECTORY_SEPARATOR . self::ARCHIVE . ' verschluesselt.zip';
+            ZipFile::createFromEntries([['archiveName' => 'a.eml', 'content' => 'x']], $locked, 'geheim');
+            $cases['extract unlesbar'] = [$locked, static fn () => ZipFile::extract($locked, $target, false)];
+            $cases['readEntriesFromFile unlesbar'] = [basename($locked), static fn () => ZipFile::readEntriesFromFile($locked)];
+        }
+
+        foreach ($cases as $case => [$archive, $action]) {
+            $message = null;
+            $errors = $this->captureLog(static function () use ($action, &$message): void {
+                try {
+                    $action();
+                } catch (Throwable $e) {
+                    $message = $e->getMessage();
+                }
+            }, errorsOnly: true);
+
+            $this->assertNotNull($message, "$case: der Aufruf muss scheitern");
+            $this->assertStringContainsString($archive, $message, "$case: die Exception nennt das Archiv");
+            $this->assertNotSame([], $errors, "$case: die Fehlerzeile muss ankommen, sonst prüft der Test nichts");
+            foreach ($errors as $record) {
+                $this->assertStringNotContainsString(self::ARCHIVE, $record, $case);
+            }
+        }
+
+        // isValid() wirft nicht: Der Aufrufer kennt die Datei, das Log nennt sie nicht
+        $errors = $this->captureLog(fn () => $this->assertFalse(ZipFile::isValid($broken)), errorsOnly: true);
+        $this->assertSame(['Die Datei ist keine gültige ZIP-Datei'], $errors);
+    }
+
+    /**
      * Wächter für Meldungen, die sich schwer provozieren lassen (etwa ein
      * Fehler von addFromString()): Keine Zeichenkette mit Platzhaltern in
      * ZipFile setzt eine Variable mit Eintragsnamen ein.
@@ -178,13 +227,21 @@ class ZipFileEntryNamesTest extends BaseTestCase {
         return $message;
     }
 
-    /** @return list<string> */
-    private function captureLog(callable $action): array {
-        $logger = new class extends AbstractLogger {
+    /**
+     * @param bool $errorsOnly Nur Warnungen und schwerer; die debug-Zeilen nennen lokale Pfade.
+     * @return list<string>
+     */
+    private function captureLog(callable $action, bool $errorsOnly = false): array {
+        $logger = new class($errorsOnly) extends AbstractLogger {
             /** @var list<string> */
             public array $records = [];
 
+            public function __construct(private readonly bool $errorsOnly) {}
+
             public function log($level, string|Stringable $message, array $context = []): void {
+                if ($this->errorsOnly && in_array($level, [LogLevel::DEBUG, LogLevel::INFO, LogLevel::NOTICE], true)) {
+                    return;
+                }
                 $this->records[] = (string) $message;
             }
         };

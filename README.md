@@ -947,6 +947,16 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.25.1 — Archivname nicht in der Fehlerzeile
+
+- Scheitert ein Archiv an seinem Inhalt (beschädigt, Zip-Slip, unlesbarer Eintrag), nennt die Fehlerzeile von
+  `ZipFile` im Log das Archiv nicht mehr; die Exception nennt es weiter (`<Meldung>: <Archiv>`). Der Name eines
+  Archivs stammt oft vom Absender (hochgeladene Datei, Mailanhang). Betroffen: `extract()`, `readEntriesFromFile()`,
+  `listContents()` und `isValid()`, das ohne Exception nur noch den Grund loggt. Meldungen über Dateioperationen
+  („nicht gefunden“, Fehler beim Erstellen) behalten ihren Pfad.
+- Exception-Texte: `Fehler beim Lesen von Eintrag N: <Archiv>` statt `… aus <Archiv>`,
+  `Fehler beim Öffnen der ZIP-Datei (Code: N): <Pfad>` statt `…: <Pfad> (Code: N)`. Signaturen bleiben unverändert.
+
 ### 2.25.0 — Angaben aus Rechnungstext, Firmennamen, Zeilendiff, Bilder schwärzen
 
 - `SearchMode::WORD_START` (Wortanfang) und `SearchMode::WORD` (ganzes Wort) für `StringHelper::containsKeyword()`:
