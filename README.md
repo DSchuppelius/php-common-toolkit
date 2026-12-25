@@ -976,6 +976,9 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
   `$maxPixels` (Voreinstellung 120 Megapixel) greift vor dem Dekodieren.
 - iCalendar: Serien ohne COUNT erscheinen auch mehr als 10.000 Tage nach DTSTART, ein doppelt genannter Tag ergibt einen
   Termin. `ICalendarParser` nimmt `$maxBytes`, `RecurrenceRule::occurrences()` `$windowStart`.
+- `CurrencyCode` kennt SLE, STN, VES, XCG und ZWG. `StringHelper::stripInvalidXmlChars()` entfernt auch U+FFFE, U+FFFF
+  und einzelne Surrogate.
+- PHP 8.2 bis 8.6 (bisher 8.1 bis 8.5; 8.1 prüfte die CI schon länger nicht mehr).
 
 ### 2.25.1 — Archivname nicht in der Fehlerzeile
 

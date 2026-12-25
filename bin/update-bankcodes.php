@@ -138,7 +138,6 @@ function hole(string $url): array {
     $inhalt = curl_exec($ch);
     $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $curlFehler = curl_error($ch);
-    curl_close($ch);
 
     if (!is_string($inhalt) || $inhalt === '') {
         $fehler[] = 'cURL: ' . ($curlFehler !== '' ? $curlFehler : 'leere Antwort');
