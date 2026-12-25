@@ -14,7 +14,8 @@ namespace CommonToolkit\Parsers;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
 use CommonToolkit\Entities\XLSX\{Cell, Document, Row, Sheet};
-use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
+use CommonToolkit\Exceptions\Parsers\{DocumentLimitExceededException, MalformedDocumentException};
+use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Helper\FileSystem\File;
 use DateTimeImmutable;
 use DOMDocument;
@@ -23,6 +24,7 @@ use DOMNode;
 use DOMXPath;
 use InvalidArgumentException;
 use RuntimeException;
+use XMLReader;
 use ZipArchive;
 
 /**
@@ -39,6 +41,17 @@ class XLSXDocumentParser extends HelperAbstract {
 
     /** Standard für die Zeilenbegrenzung je Blatt: null = unbegrenzt. */
     public const DEFAULT_MAX_ROWS = null;
+
+    /** Letzte Spalte eines Blatts (XFD), 0-basiert. */
+    private const MAX_COLUMN_INDEX = 16383;
+
+    /**
+     * Höchstzahl leerer Zellen je Blatt, die Lücken zwischen den Werten füllen: Eine einzige Zelle in
+     * Spalte XFD ergibt 16383 davon. Gilt nicht, wenn die Größengrenze bewusst abgeschaltet ist.
+     */
+    private const MAX_PADDED_CELLS = 5_000_000;
+
+    private const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
     /** @var array<int, string> Shared Strings Cache */
     protected array $sharedStrings = [];
@@ -58,6 +71,14 @@ class XLSXDocumentParser extends HelperAbstract {
     /** Dateiname (ohne Pfad) des aktuellen Archivs für Fehlermeldungen. */
     protected string $archiveName = '';
 
+    /** Aufgefüllte leere Zellen des aktuellen Blatts. */
+    private int $paddedCells = 0;
+
+    private ?Cell $emptyCell = null;
+
+    /** Gelesene XML-Knoten ({@see advance()}). */
+    private int $readNodes = 0;
+
     /**
      * Parst eine XLSX-Datei in ein XLSX-Document.
      *
@@ -71,7 +92,9 @@ class XLSXDocumentParser extends HelperAbstract {
      *                                        null = unbegrenzt. Überschreitung wirft, kürzt nicht still.
      * @return Document Das geparste XLSX-Dokument
      * @throws InvalidArgumentException Wenn eine Grenze <= 0 ist
-     * @throws RuntimeException Bei Dateizugriffs- oder Parsing-Fehlern sowie bei Überschreitung einer Grenze
+     * @throws MalformedDocumentException Wenn ein XML-Teil beschädigt ist, eine DOCTYPE hat oder eine Spalte hinter XFD nennt
+     * @throws DocumentLimitExceededException Wenn eine Grenze überschritten ist oder ein Blatt zu dünn besetzt ist
+     * @throws RuntimeException Bei Dateizugriffsfehlern
      */
     public static function fromFile(
         string $file,
@@ -260,38 +283,24 @@ class XLSXDocumentParser extends HelperAbstract {
     protected function loadSharedStrings(ZipArchive $zip): void {
         $this->sharedStrings = [];
 
-        $content = $this->readEntry($zip, 'xl/sharedStrings.xml');
-        if ($content === false) {
-            return; // Keine Shared Strings vorhanden
-        }
-
-        $dom = new DOMDocument;
-        $dom->loadXML($content, LIBXML_NONET);
-
-        $xpath = new DOMXPath($dom);
-        $xpath->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-
-        $siNodes = $xpath->query('//s:si');
-        if ($siNodes === false) {
-            return;
-        }
-
-        foreach ($siNodes as $si) {
-            if (!$si instanceof DOMNode) {
-                continue;
-            }
-            $text = '';
-            // Entweder <t> direkt oder <r><t> für Rich Text
-            $tNodes = $xpath->query('.//s:t', $si);
-            if ($tNodes !== false) {
-                foreach ($tNodes as $t) {
-                    if ($t instanceof DOMNode) {
-                        $text .= $t->textContent;
+        $this->readStreamed($zip, 'xl/sharedStrings.xml', function (XMLReader $reader): void {
+            while ($this->advance($reader)) {
+                if (!$this->isElement($reader, 'si')) {
+                    continue;
+                }
+                $text = '';
+                if (!$reader->isEmptyElement) {
+                    // Entweder <t> direkt oder <r><t> für Rich Text
+                    $depth = $reader->depth;
+                    while ($this->advance($reader) && !$this->closes($reader, $depth)) {
+                        if ($this->isElement($reader, 't')) {
+                            $text .= $this->readText($reader);
+                        }
                     }
                 }
+                $this->sharedStrings[] = $text;
             }
-            $this->sharedStrings[] = $text;
-        }
+        });
     }
 
     /**
@@ -318,13 +327,10 @@ class XLSXDocumentParser extends HelperAbstract {
         ];
         $this->numberFormats = $builtInFormats;
 
-        $content = $this->readEntry($zip, 'xl/styles.xml');
-        if ($content === false) {
+        $dom = $this->loadEntry($zip, 'xl/styles.xml');
+        if ($dom === null) {
             return;
         }
-
-        $dom = new DOMDocument;
-        $dom->loadXML($content, LIBXML_NONET);
 
         $xpath = new DOMXPath($dom);
         $xpath->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
@@ -369,12 +375,13 @@ class XLSXDocumentParser extends HelperAbstract {
             'modified' => null,
         ];
 
-        // Core Properties
-        $content = $this->readEntry($zip, 'docProps/core.xml');
-        if ($content !== false) {
-            $dom = new DOMDocument;
-            $dom->loadXML($content, LIBXML_NONET);
-
+        // Core Properties: Beiwerk - ein beschädigter Eintrag kostet nur die Metadaten
+        try {
+            $dom = $this->loadEntry($zip, 'docProps/core.xml');
+        } catch (MalformedDocumentException) {
+            $dom = null;
+        }
+        if ($dom !== null) {
             $xpath = new DOMXPath($dom);
             $xpath->registerNamespace('dc', 'http://purl.org/dc/elements/1.1/');
             $xpath->registerNamespace('cp', 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties');
@@ -414,13 +421,10 @@ class XLSXDocumentParser extends HelperAbstract {
     protected function loadWorkbook(ZipArchive $zip): array {
         $sheets = [];
 
-        $content = $this->readEntry($zip, 'xl/workbook.xml');
-        if ($content === false) {
+        $dom = $this->loadEntry($zip, 'xl/workbook.xml');
+        if ($dom === null) {
             self::logErrorAndThrow(RuntimeException::class, 'Workbook.xml nicht gefunden');
         }
-
-        $dom = new DOMDocument;
-        $dom->loadXML($content, LIBXML_NONET);
 
         $xpath = new DOMXPath($dom);
         $xpath->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
@@ -462,13 +466,10 @@ class XLSXDocumentParser extends HelperAbstract {
     protected function loadRelationships(ZipArchive $zip, string $path): array {
         $rels = [];
 
-        $content = $this->readEntry($zip, $path);
-        if ($content === false) {
+        $dom = $this->loadEntry($zip, $path);
+        if ($dom === null) {
             return [];
         }
-
-        $dom = new DOMDocument;
-        $dom->loadXML($content, LIBXML_NONET);
 
         $xpath = new DOMXPath($dom);
         $xpath->registerNamespace('r', 'http://schemas.openxmlformats.org/package/2006/relationships');
@@ -488,90 +489,93 @@ class XLSXDocumentParser extends HelperAbstract {
     }
 
     /**
-     * Parst ein einzelnes Worksheet.
+     * Parst ein einzelnes Worksheet. Das Blatt wird gestreamt: Der Speicher
+     * wächst mit den gelesenen Zeilen, nicht mit der Größe des XML, und die
+     * Zeilengrenze greift schon beim Lesen.
      */
     protected function parseSheet(ZipArchive $zip, string $path, string $name, bool $hasHeader, int $sheetIndex): ?Sheet {
-        $content = $this->readEntry($zip, $path);
-        if ($content === false) {
-            self::logWarning("Sheet nicht gefunden: $path");
-            return null;
-        }
-
-        $dom = new DOMDocument;
-        $dom->loadXML($content, LIBXML_NONET);
-
-        $xpath = new DOMXPath($dom);
-        $xpath->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-
-        $rowNodes = $xpath->query('//s:sheetData/s:row');
-        if ($rowNodes === false || $rowNodes->length === 0) {
-            return new Sheet($name, null, [], $sheetIndex);
-        }
-
         $rows = [];
         $header = null;
         $isFirstRow = true;
+        $this->paddedCells = 0;
 
-        foreach ($rowNodes as $rowNode) {
-            if (!$rowNode instanceof DOMElement) {
-                continue;
+        $found = $this->readStreamed($zip, $path, function (XMLReader $reader) use (&$rows, &$header, &$isFirstRow, $hasHeader, $name): void {
+            while ($this->advance($reader)) {
+                if (!$this->isElement($reader, 'sheetData') || $reader->isEmptyElement) {
+                    continue;
+                }
+                $sheetData = $reader->depth;
+                while ($this->nextChild($reader, $sheetData, 'row')) {
+                    if (!($hasHeader && $isFirstRow) && $this->maxRows !== null && count($rows) >= $this->maxRows) {
+                        $this->throwSheetLimitExceeded(DocumentLimitExceededException::KIND_ROWS, $this->maxRows, "XLSX-Blatt '$name' überschreitet die erlaubte Zeilenzahl: mehr als {$this->maxRows} Datenzeilen");
+                    }
+
+                    $rowIndex = (int) $reader->getAttribute('r');
+                    $row = new Row($this->parseRowCells($reader, $name), $rowIndex);
+
+                    if ($hasHeader && $isFirstRow) {
+                        $header = $row;
+                    } else {
+                        $rows[] = $row;
+                    }
+                    $isFirstRow = false;
+                }
             }
-
-            if (!($hasHeader && $isFirstRow) && $this->maxRows !== null && count($rows) >= $this->maxRows) {
-                $message = "XLSX-Blatt '$name' überschreitet die erlaubte Zeilenzahl: mehr als {$this->maxRows} Datenzeilen (Datei {$this->archiveName})";
-                self::logError($message);
-
-                throw new DocumentLimitExceededException($message, DocumentLimitExceededException::KIND_ROWS, (int) $this->maxRows, null, $this->archiveName);
-            }
-
-            $rowIndex = (int) $rowNode->getAttribute('r');
-            $cells = $this->parseRowCells($xpath, $rowNode);
-            $row = new Row($cells, $rowIndex);
-
-            if ($hasHeader && $isFirstRow) {
-                $header = $row;
-                $isFirstRow = false;
-            } else {
-                $rows[] = $row;
-                $isFirstRow = false;
-            }
+        });
+        if (!$found) {
+            self::logWarning("Sheet nicht gefunden: $path");
+            return null;
         }
 
         return new Sheet($name, $header, $rows, $sheetIndex);
     }
 
     /**
-     * Parst die Zellen einer Zeile.
+     * @throws DocumentLimitExceededException
+     */
+    private function throwSheetLimitExceeded(string $kind, int $limit, string $message): never {
+        $message .= " (Datei {$this->archiveName})";
+        self::logError($message);
+
+        throw new DocumentLimitExceededException($message, $kind, $limit, null, $this->archiveName);
+    }
+
+    /**
+     * Parst die Zellen der Zeile, auf deren Startmarke der Leser steht.
      *
      * @return Cell[]
      */
-    protected function parseRowCells(DOMXPath $xpath, DOMElement $rowNode): array {
-        $cells = [];
-        $cellNodes = $xpath->query('s:c', $rowNode);
-
-        if ($cellNodes === false) {
+    protected function parseRowCells(XMLReader $reader, string $sheetName): array {
+        if ($reader->isEmptyElement) {
             return [];
         }
 
+        $cells = [];
         $expectedCol = 0;
-
-        foreach ($cellNodes as $cellNode) {
-            if (!$cellNode instanceof DOMElement) {
-                continue;
-            }
-
+        $rowDepth = $reader->depth;
+        while ($this->nextChild($reader, $rowDepth, 'c')) {
             // Zellreferenz (z.B. "A1", "B2") parsen
-            $ref = $cellNode->getAttribute('r');
-            $colIndex = $this->columnRefToIndex($ref);
+            $colIndex = $this->columnRefToIndex((string) $reader->getAttribute('r'));
+            if ($colIndex > self::MAX_COLUMN_INDEX) {
+                $message = "XLSX-Blatt '$sheetName' nennt eine Spalte hinter XFD (Datei {$this->archiveName})";
+                self::logError($message);
+
+                throw new MalformedDocumentException($message, $this->archiveName);
+            }
 
             // Leere Zellen für übersprungene Spalten einfügen
-            while ($expectedCol < $colIndex) {
-                $cells[] = new Cell(null);
-                $expectedCol++;
+            if ($expectedCol < $colIndex) {
+                $this->paddedCells += $colIndex - $expectedCol;
+                if ($this->maxUncompressedBytes !== null && $this->paddedCells > self::MAX_PADDED_CELLS) {
+                    $this->throwSheetLimitExceeded(DocumentLimitExceededException::KIND_STRUCTURE, self::MAX_PADDED_CELLS, "XLSX-Blatt '$sheetName' ist zu breit und zu dünn besetzt: mehr als " . self::MAX_PADDED_CELLS . ' leere Zellen zwischen den Werten');
+                }
+                $empty = $this->emptyCell ??= new Cell(null);
+                for (; $expectedCol < $colIndex; $expectedCol++) {
+                    $cells[] = $empty;
+                }
             }
 
-            $cell = $this->parseCell($xpath, $cellNode);
-            $cells[] = $cell;
+            $cells[] = $this->parseCell($reader);
             $expectedCol = $colIndex + 1;
         }
 
@@ -579,17 +583,26 @@ class XLSXDocumentParser extends HelperAbstract {
     }
 
     /**
-     * Parst eine einzelne Zelle.
+     * Parst die Zelle, auf deren Startmarke der Leser steht.
      */
-    protected function parseCell(DOMXPath $xpath, DOMElement $cellNode): Cell {
-        $type = $cellNode->getAttribute('t');
-        $style = $cellNode->getAttribute('s');
+    protected function parseCell(XMLReader $reader): Cell {
+        $type = (string) $reader->getAttribute('t');
+        $style = (string) $reader->getAttribute('s');
         $format = null;
 
-        // Wert extrahieren
-        $valueNodes = $xpath->query('s:v', $cellNode);
-        $valueNode = $valueNodes === false ? null : $valueNodes->item(0);
-        $value = $valueNode instanceof DOMNode ? $valueNode->textContent : null;
+        // Wert (<v>) und erstes <t> (Inline-String) extrahieren
+        $value = null;
+        $text = null;
+        if (!$reader->isEmptyElement) {
+            $depth = $reader->depth;
+            while ($this->advance($reader) && !$this->closes($reader, $depth)) {
+                if ($value === null && $reader->depth === $depth + 1 && $this->isElement($reader, 'v')) {
+                    $value = $this->readText($reader);
+                } elseif ($text === null && $this->isElement($reader, 't')) {
+                    $text = $this->readText($reader);
+                }
+            }
+        }
 
         // Format bestimmen
         if ($style !== '') {
@@ -608,9 +621,7 @@ class XLSXDocumentParser extends HelperAbstract {
                 break;
 
             case 'inlineStr': // Inline String
-                $tNodes = $xpath->query('.//s:t', $cellNode);
-                $tNode = $tNodes === false ? null : $tNodes->item(0);
-                $value = $tNode instanceof DOMNode ? ($tNode->textContent ?? '') : '';
+                $value = $text ?? '';
                 break;
 
             case 'b': // Boolean
@@ -645,6 +656,163 @@ class XLSXDocumentParser extends HelperAbstract {
         return new Cell($value, $type ?: null, $format);
     }
 
+    // ===== Streaming =====
+
+    /**
+     * Liest einen XML-Eintrag des Archivs mit einem Streaming-Leser. Der
+     * Eintrag geht über eine Temp-Datei, damit weder das XML noch ein DOM (ein
+     * Vielfaches davon) im Speicher liegt.
+     *
+     * @param callable(XMLReader): void $read Liest über {@see advance()}
+     * @return bool false, wenn der Eintrag nicht existiert
+     * @throws DocumentLimitExceededException Wenn der Eintrag die Größengrenze überschreitet
+     * @throws MalformedDocumentException Wenn der Eintrag beschädigt ist oder eine DOCTYPE hat
+     */
+    private function readStreamed(ZipArchive $zip, string $name, callable $read): bool {
+        $stat = $zip->statName($name);
+        if ($stat === false) {
+            return false;
+        }
+        $limit = $this->maxUncompressedBytes;
+        if ($limit !== null && $stat['size'] > $limit) {
+            $this->throwUncompressedLimitExceeded($stat['size'], $name);
+        }
+
+        $source = $zip->getStream($name);
+        $path = tempnam(sys_get_temp_dir(), 'ctk_xlsx_');
+        if ($source === false || $path === false) {
+            self::logErrorAndThrow(RuntimeException::class, "Kann XLSX-Eintrag nicht lesen: $name (Datei {$this->archiveName})");
+        }
+
+        $useInternalErrors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $reader = new XMLReader;
+        try {
+            // Auch die tatsächliche Länge zählt: Die Angabe im Archiv stammt vom Absender.
+            $target = fopen($path, 'wb');
+            $length = $target === false ? false : @stream_copy_to_stream($source, $target, $limit === null ? null : $limit + 1);
+            if ($target !== false) {
+                fclose($target);
+            }
+            if ($limit !== null && $length > $limit) {
+                $this->throwUncompressedLimitExceeded((int) $length, $name);
+            }
+            if ($length !== $stat['size'] || !@$reader->open($path, null, LIBXML_NONET | LIBXML_COMPACT)) {
+                $this->rejectEntry($name, 'unvollständig');
+            }
+
+            $read($reader);
+
+            $error = libxml_get_last_error();
+            if ($error !== false && $error->level === LIBXML_ERR_FATAL) {
+                $this->rejectEntry($name, 'kein gültiges XML, Zeile ' . $error->line);
+            }
+
+            return true;
+        } finally {
+            @$reader->close();
+            fclose($source);
+            @unlink($path);
+            libxml_clear_errors();
+            libxml_use_internal_errors($useInternalErrors);
+        }
+    }
+
+    /**
+     * Lädt einen kleinen XML-Eintrag (Formate, Metadaten, Verzeichnisse) als DOM.
+     *
+     * @return DOMDocument|null null, wenn der Eintrag nicht existiert
+     * @throws MalformedDocumentException Bei ungültigem XML oder DOCTYPE
+     */
+    private function loadEntry(ZipArchive $zip, string $name): ?DOMDocument {
+        $content = $this->readEntry($zip, $name);
+        if ($content === false) {
+            return null;
+        }
+
+        $dom = new DOMDocument;
+        try {
+            XmlHelper::loadUntrusted($dom, $content);
+        } catch (MalformedDocumentException $e) {
+            $this->rejectEntry($name, $e->getMessage(), $e);
+        }
+
+        return $dom;
+    }
+
+    /**
+     * @throws MalformedDocumentException
+     */
+    private function rejectEntry(string $name, string $reason, ?MalformedDocumentException $previous = null): never {
+        $message = "XLSX-Eintrag $name ist beschädigt: $reason (Datei {$this->archiveName})";
+        self::logError($message);
+
+        throw new MalformedDocumentException($message, $this->archiveName, $previous);
+    }
+
+    /**
+     * Nächster Knoten. OOXML kennt keine DOCTYPE; mit ihr kämen Entities, die
+     * wenige Byte auf Gigabyte vervielfachen.
+     *
+     * @phpstan-impure
+     * @throws MalformedDocumentException Bei einer DOCTYPE
+     */
+    private function advance(XMLReader $reader): bool {
+        // Meldungen ohne Folgen (etwa ein nicht deklarierter Präfix) sammelt libxml unbegrenzt.
+        if ((++$this->readNodes & 0xFFFF) === 0) {
+            libxml_clear_errors();
+        }
+        if (!@$reader->read()) {
+            return false;
+        }
+        if ($reader->nodeType === XMLReader::DOC_TYPE) {
+            $message = "XLSX-Datei mit DOCTYPE wird nicht gelesen (Datei {$this->archiveName})";
+            self::logError($message);
+
+            throw new MalformedDocumentException($message, $this->archiveName);
+        }
+
+        return true;
+    }
+
+    /** Geht zum nächsten Kindelement $name des Elements in Tiefe $parentDepth; false an dessen Ende. */
+    private function nextChild(XMLReader $reader, int $parentDepth, string $name): bool {
+        while ($this->advance($reader)) {
+            if ($this->closes($reader, $parentDepth)) {
+                return false;
+            }
+            if ($reader->depth === $parentDepth + 1 && $this->isElement($reader, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isElement(XMLReader $reader, string $name): bool {
+        return $reader->nodeType === XMLReader::ELEMENT && $reader->localName === $name && $reader->namespaceURI === self::NS_MAIN;
+    }
+
+    private function closes(XMLReader $reader, int $depth): bool {
+        return $reader->nodeType === XMLReader::END_ELEMENT && $reader->depth === $depth;
+    }
+
+    /** Text des Elements, auf dessen Startmarke der Leser steht, samt Unterelementen. */
+    private function readText(XMLReader $reader): string {
+        $text = '';
+        if ($reader->isEmptyElement) {
+            return $text;
+        }
+        $depth = $reader->depth;
+        while ($this->advance($reader) && !$this->closes($reader, $depth)) {
+            if (in_array($reader->nodeType, [XMLReader::TEXT, XMLReader::CDATA, XMLReader::SIGNIFICANT_WHITESPACE, XMLReader::WHITESPACE], true)) {
+                $text .= $reader->value;
+            }
+        }
+
+        return $text;
+    }
+
     /**
      * Konvertiert eine Spaltenreferenz (z.B. "A", "AB") in einen 0-basierten Index.
      */
@@ -656,7 +824,7 @@ class XLSXDocumentParser extends HelperAbstract {
         $index = 0;
         $len = strlen($letters);
 
-        for ($i = 0; $i < $len; $i++) {
+        for ($i = 0; $i < $len && $index <= self::MAX_COLUMN_INDEX + 1; $i++) {
             $index = $index * 26 + (ord($letters[$i]) - ord('A') + 1);
         }
 
