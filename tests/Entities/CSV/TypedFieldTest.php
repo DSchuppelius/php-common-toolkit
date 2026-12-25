@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Entities\CSV;
 
-use CommonToolkit\Entities\CSV\DataField;
+use CommonToolkit\Entities\CSV\{DataField, DataLine};
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 final class TypedFieldTest extends BaseTestCase {
@@ -207,5 +208,66 @@ final class TypedFieldTest extends BaseTestCase {
         $field = new DataField('not-a-type');
         $this->assertSame('not-a-type', $field->getTypedValue());
         $this->assertTrue($field->isString());
+    }
+
+    // ==================== Zeitpunkte ohne passendes date()-Format (Nachscan 25.12.2026, N4-01) ====================
+
+    /** @return array<string, array{string}> */
+    public static function timestampsWithoutFormatProvider(): array {
+        $values = [
+            '2026-07-01 08:00:00 +0200',
+            '2026-07-01T08:00:00Z',
+            '2026-07-01T08:00:00+0200',
+            '2026-07-01T08:00:00.000+02:00',
+            '2026-07-01T08:00:00.123456789Z',
+            '2026-07-01 08:00:00.5',
+            '2026-07-01T08:00',
+            '2026-07-01 08:00:00 UTC',
+            '2026-07-01 08:00:00 CEST',
+            '2026-07-01 Europe/Berlin',
+            '2026-07-01 08:00 PM',
+            '2026-07-01T24:00:00',
+            // Belegnummer und unmögliches Datum: strtotime() liest beides
+            '2026-07-01-15',
+            '2026-02-31',
+        ];
+
+        return array_combine($values, array_map(static fn (string $value): array => [$value], $values));
+    }
+
+    #[DataProvider('timestampsWithoutFormatProvider')]
+    public function test_a_timestamp_without_matching_format_keeps_its_text(string $value): void {
+        $field = new DataField($value);
+
+        $this->assertInstanceOf(DateTimeImmutable::class, $field->getTypedValue());
+        $this->assertSame($value, $field->getValue());
+        $this->assertSame(" {$value}\t", (new DataField(" {$value}\t"))->toString());
+        $this->assertSame("\"{$value}\"", $field->withQuoted(true)->toString());
+        $this->assertSame($value, $field->withQuoted(true)->withQuoted(false)->toString());
+        $this->assertSame($value, (new DataField('x'))->withValue($value)->toString());
+
+        $changed = new DataField('01.07.2026');
+        $changed->setValue($value);
+        $this->assertSame($value, $changed->toString());
+
+        $line = "7;{$value};1,50;\"{$value}\"";
+        $this->assertSame($line, DataLine::fromString($line, ';')->toString());
+        $this->assertSame($line, (new DataLine(['7', $value, '1,50', "\"{$value}\""], ';'))->toString());
+    }
+
+    public function test_the_kept_text_does_not_outlive_its_value(): void {
+        $field = new DataField('2026-07-01T08:00:00Z');
+
+        $this->assertSame('02.07.2026', $field->withValue('02.07.2026')->getValue());
+        $this->assertSame('Text', $field->withValue('Text')->getValue());
+        $this->assertSame('2026-08-02 09:30:00', $field->withTypedValue(new DateTimeImmutable('2026-08-02 09:30:00'))->getValue());
+        $this->assertSame('2026-07-01T08:00:00Z', $field->getValue());
+    }
+
+    /** Bisher stand dort die Uhrzeit des Laufs ("2026-07-01 14:41:22"). */
+    public function test_a_date_with_excel_text_prefix_keeps_its_format(): void {
+        $this->assertSame('2026-07-01', (new DataField("'2026-07-01"))->getValue());
+        $this->assertSame('01.07.2026', (new DataField("'01.07.2026'"))->getValue());
+        $this->assertSame('01.07.2026', (new DataField('x'))->withValue(' 01.07.2026 ')->getValue());
     }
 }

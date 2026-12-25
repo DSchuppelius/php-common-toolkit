@@ -18,6 +18,7 @@ use DateInterval;
 use DateTime;
 use DateTimeImmutable;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class DateHelperTest extends BaseTestCase {
@@ -64,6 +65,39 @@ class DateHelperTest extends BaseTestCase {
     public function test_parse_flexible(): void {
         $this->assertInstanceOf(DateTimeImmutable::class, DateHelper::parseFlexible("01.01.2024"));
         $this->assertNull(DateHelper::parseFlexible("invalid"));
+    }
+
+    #[DataProvider('flexibleShortYearProvider')]
+    public function test_parse_flexible_expands_a_two_digit_year(string $value, ?string $expected): void {
+        $this->assertSame($expected, DateHelper::parseFlexible($value)?->format('Y-m-d'));
+    }
+
+    /** @return iterable<string, array{string, string|null}> */
+    public static function flexibleShortYearProvider(): iterable {
+        yield 'Punkte' => ['03.02.26', '2026-02-03'];
+        yield 'Punkte ohne Nullfüllung' => ['3.2.26', '2026-02-03'];
+        yield 'Schrägstriche' => ['03/02/26', '2026-02-03'];
+        yield 'Bindestriche' => ['03-02-26', '2026-02-03'];
+        yield 'ohne Trennzeichen' => ['030226', '2026-02-03'];
+        yield 'voriges Jahrhundert' => ['31.12.99', '1999-12-31'];
+        yield 'Jahrhundertwechsel' => ['01.01.00', '2000-01-01'];
+        yield 'dreistelliges Jahr ist kein Datum' => ['03.02.026', null];
+        yield 'einstelliges Jahr ist kein Datum' => ['03.02.6', null];
+        yield 'unmöglicher Tag' => ['31.02.26', null];
+        yield 'zwei Trennzeichen' => ['03.02-26', null];
+        yield 'vierstellig, Punkte' => ['03.02.2026', '2026-02-03'];
+        yield 'vierstellig, Schrägstriche' => ['03/02/2026', '2026-02-03'];
+        yield 'vierstellig, Bindestriche' => ['03-02-2026', '2026-02-03'];
+        yield 'vierstellig ohne Trennzeichen' => ['03022026', '2026-02-03'];
+        yield 'ISO' => ['2026-02-03', '2026-02-03'];
+        yield 'ISO ohne Trennzeichen' => ['20260203', '2026-02-03'];
+    }
+
+    /** Dieselbe Deutung wie parseDateTime(), nicht noch eine eigene. */
+    public function test_parse_flexible_reads_short_years_like_parse_date_time(): void {
+        foreach (['03.02.26', '31.12.69', '01.01.70', '31.12.99', '03-02-26'] as $value) {
+            $this->assertSame(DateHelper::parseDateTime($value)?->format('Y-m-d'), DateHelper::parseFlexible($value)?->format('Y-m-d'), $value);
+        }
     }
 
     public function test_parse_english_month_date(): void {
@@ -455,5 +489,32 @@ class DateHelperTest extends BaseTestCase {
         // Dreistellige Jahre sind kein Datum.
         $this->assertFalse(DateHelper::isDate('15.06.202'));
         $this->assertNull(DateHelper::normalizeToIso('15.06.202'));
+    }
+
+    /** Der Tag ist der geschriebene, auch wenn kein festes Format passt (Nachscan 25.12.2026, N4-01). */
+    public function test_parse_date_time_keeps_the_written_day_and_zone(): void {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Europe/Berlin');
+        try {
+            foreach ([
+                '2026-07-01T00:30' => '2026-07-01T00:30:00+02:00',
+                '2026-07-01 00:30:00.000' => '2026-07-01T00:30:00+02:00',
+                '2026-07-01 00:30:00 +0200' => '2026-07-01T00:30:00+02:00',
+                '2026-07-01T00:30:00.250+02:00' => '2026-07-01T00:30:00+02:00',
+                '2026-07-01T00:30:00Z' => '2026-07-01T00:30:00+00:00',
+                '2026-06-30T23:30:00.000-05:00' => '2026-06-30T23:30:00-05:00',
+                // Unverändert: Formate mit und ohne Zone, Unix-Zeitstempel
+                '2026-07-01T00:30:00+02:00' => '2026-07-01T00:30:00+02:00',
+                '2026-07-01 00:30:00' => '2026-07-01T00:30:00+02:00',
+                '1782858600' => '2026-06-30T22:30:00+00:00',
+            ] as $value => $expected) {
+                $parsed = DateHelper::parseDateTime((string) $value);
+                $this->assertNotNull($parsed, (string) $value);
+                $this->assertSame($expected, $parsed->format('Y-m-d\TH:i:sP'), (string) $value);
+            }
+            $this->assertSame(strtotime('2026-07-01T00:30'), DateHelper::parseDateTime('2026-07-01T00:30')?->getTimestamp());
+        } finally {
+            date_default_timezone_set($previous);
+        }
     }
 }

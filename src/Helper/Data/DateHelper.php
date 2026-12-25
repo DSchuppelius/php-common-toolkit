@@ -27,6 +27,14 @@ class DateHelper {
     use ErrorLog;
 
     /**
+     * Antwort von {@see detectDateTimeFormat()} für einen lesbaren Zeitpunkt, dessen
+     * Schreibweise keines der geprüften Formate wiedergibt ("2026-07-01T08:00:00Z",
+     * Sekundenbruchteile, Zonenkürzel). Kein date()-Format: format('strtotime')
+     * deutet jeden Buchstaben als Platzhalter.
+     */
+    public const FORMAT_STRTOTIME = 'strtotime';
+
+    /**
      * Überprüft, ob ein DateTime-Objekt ohne Fehler erstellt wurde.
      *
      * @param DateTime|false $date Das zu überprüfende Datum.
@@ -397,11 +405,22 @@ class DateHelper {
     /**
      * Konvertiert einen Datumsstring in ein DateTimeImmutable-Objekt.
      *
+     * Zweistellige Jahre deutet es wie {@see parseDateTime()} (00-69 -> 20xx,
+     * 70-99 -> 19xx) und immer am Ende ("03.02.26", "03/02/26", "03-02-26",
+     * "030226"); bis 2.26.0 ergaben sie das Jahr 0026. Ein- und dreistellige
+     * Jahre sind kein Datum.
+     *
      * @param string $dateString Der Datumsstring, der konvertiert werden soll.
      * @return DateTimeImmutable|null Das konvertierte DateTimeImmutable-Objekt oder null bei ungültigem Format.
      */
     public static function parseFlexible(string $dateString): ?DateTimeImmutable {
-        $format = self::getValidDateFormat($dateString);
+        if (preg_match('#^\d{1,2}([./-])\d{1,2}\1(\d{1,3})$#', $dateString, $parts) === 1) {
+            $format = self::yearFormatChar($parts[2]) === null ? null : self::getValidDateFormat($dateString, ['d' . $parts[1] . 'm' . $parts[1] . 'y']);
+        } elseif (preg_match('/^\d{6}$/', $dateString) === 1) {
+            $format = self::getValidDateFormat($dateString, ['dmy']);
+        } else {
+            $format = self::getValidDateFormat($dateString);
+        }
         if ($format !== null) {
             $dt = DateTime::createFromFormat($format, $dateString);
             if ($dt !== false) {
@@ -892,9 +911,10 @@ class DateHelper {
             return DateTimeImmutable::createFromFormat('U', (string) $timestamp) ?: null;
         }
 
-        if ($format === 'strtotime') {
-            $timestamp = strtotime($value);
-            return DateTimeImmutable::createFromFormat('U', (string) $timestamp) ?: null;
+        if ($format === self::FORMAT_STRTOTIME) {
+            // Derselbe Zeitpunkt wie strtotime(), aber in der Zone des Werts: Über den
+            // Unix-Zeitstempel stand er in UTC, "00:30" fiel damit auf den Vortag.
+            return new DateTimeImmutable($value);
         }
 
         return DateTimeImmutable::createFromFormat($format, $value) ?: null;
@@ -921,7 +941,7 @@ class DateHelper {
      *
      * @param string $value Der DateTime-String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
-     * @return string|null Das erkannte Format oder null
+     * @return string|null Das erkannte Format, {@see FORMAT_STRTOTIME} (kein date()-Format!) oder null
      */
     public static function detectDateTimeFormat(string $value, CountryCode $country = CountryCode::Germany): ?string {
         return self::detectFormatInternal($value, $country);
@@ -932,7 +952,7 @@ class DateHelper {
      *
      * @param string $value Der DateTime-String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
-     * @return string|null Das erkannte Format oder null ('strtotime' für strtotime-Fallback)
+     * @return string|null Das erkannte Format oder null ({@see FORMAT_STRTOTIME} für den strtotime-Fallback)
      */
     /** @var array<string, string|false> Erkannte Formate je Wert und Land (false = kein Datum) */
     private static array $detectedFormats = [];
@@ -1032,7 +1052,7 @@ class DateHelper {
         if (strlen($value) >= 8 && preg_match('/^\d{4}-\d{2}-\d{2}/', $value)) {
             $timestamp = strtotime($value);
             if ($timestamp !== false) {
-                return 'strtotime'; // Spezial-Indikator für strtotime
+                return self::FORMAT_STRTOTIME;
             }
         }
 

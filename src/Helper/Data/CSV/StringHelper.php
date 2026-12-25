@@ -107,6 +107,14 @@ final class StringHelper extends BaseStringHelper {
      * {@see parseLineToValues()}, also mit Enclosures. Eine Zeile, die unter einem
      * Kandidaten kein gültiges CSV ist, stimmt nicht für ihn.
      *
+     * Das Komma liegt auch dann vorn, wenn jede Zeile gleich viele Dezimalkommas
+     * trägt und einzelne ein Feld mehr haben (`01.02.2026;Porto;1,50;Notiz`).
+     * Stehen alle seine Kommas zwischen Ziffern, gewinnt deshalb der beste andere
+     * Kandidat, der mehr als die Hälfte der Zeilen gleich zerlegt.
+     *
+     * Zeilen, die als Ganzes in Enclosures stehen (N26), sind hier EIN Feld und
+     * ergeben $default; das innere Trennzeichen nennt {@see detectDelimiter()}.
+     *
      * @param string   $content     CSV-Inhalt
      * @param string[] $candidates  Kandidaten; die Reihenfolge entscheidet bei Gleichstand
      * @param int      $sampleLines Anzahl nicht-leerer Zeilen, die geprüft werden (<=0 = alle)
@@ -133,6 +141,7 @@ final class StringHelper extends BaseStringHelper {
 
         $best = $default;
         $bestScore = 0;
+        $scores = [];
         foreach ($candidates as $candidate) {
             $candidate = (string) $candidate;
             $fieldCounts = [];
@@ -147,9 +156,19 @@ final class StringHelper extends BaseStringHelper {
                 }
             }
             $score = $fieldCounts === [] ? 0 : max($fieldCounts);
+            $scores[$candidate] = $score;
             if ($score > $bestScore) {
                 $best = $candidate;
                 $bestScore = $score;
+            }
+        }
+
+        if ($best === ',' && preg_grep('/(?<!\d),|,(?!\d)/', $sample) === []) {
+            unset($scores[$best]);
+            arsort($scores);
+            $other = array_key_first($scores);
+            if ($other !== null && count($sample) < $scores[$other] * 2) {
+                return (string) $other;
             }
         }
 

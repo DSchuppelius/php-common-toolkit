@@ -862,8 +862,9 @@ Netz- noch Fremdprotokolle (http, tcp, concat, subfile, crypto, data …), und e
 abgelehnt. Wer `ffmpeg-info` in einer eigenen Konfiguration überschreibt, bekommt die Grenze trotzdem (eine
 eigene `-protocol_whitelist` bleibt stehen).
 
-`transcribeWhisper()` reicht die Datei an Whisper weiter; Whisper startet sein eigenes FFmpeg ohne diese Grenze.
-Fremde Dateien deshalb vorher mit `MediaHelper::convert()` in WAV wandeln und die WAV-Datei transkribieren.
+`transcribeWhisper()` gibt Whisper nie die Quelle selbst, sondern eine WAV aus dem eigenen, begrenzten FFmpeg (Whispers
+FFmpeg kennt die Grenze nicht). Der erkannte Text steht nur im Rückgabewert: Whisper läuft mit `--verbose False`, und
+Fehlerzeilen nennen nur das Ende seines Fehlerkanals.
 
 ### LibreOffice (`OfficeHelper`)
 
@@ -946,6 +947,23 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.27.0 — Zeitstempel in CSV-Feldern, Whisper ohne Text im Protokoll
+
+- Ein ungequotetes CSV-Feld mit Zone, Sekundenbruchteilen oder ohne Sekunden (`2026-07-01T08:00:00Z`,
+  `2026-07-01 08:00:00 +0200`, `2026-07-01T08:00`) behält beim Schreiben seinen Text; vorher kam eine zerstörte
+  Zeichenfolge heraus. Ein Datum mit Excel-Textpräfix (`'2026-07-01`) behält seine Schreibweise, vorher stand dort die
+  Uhrzeit des Laufs. `DateHelper::detectDateTimeFormat()` liefert für solche Zeitstempel weiter `'strtotime'`, jetzt als
+  `DateHelper::FORMAT_STRTOTIME`: kein Format für `date()`.
+- **Verhaltensänderung:** `DateHelper::parseDateTime()` liefert sie in der Zone des Werts statt in UTC, derselbe
+  Zeitpunkt. `2026-07-01T00:30` lag in Berlin bisher auf dem 30.06.
+- `DateHelper::parseFlexible()` liest zweistellige Jahre wie `parseDateTime()`: `03.02.26`, `03/02/26`, `03-02-26` und
+  `030226` sind der 3. Februar 2026, bisher kam das Jahr 0026 (oder 0003) heraus. Ein- und dreistellige Jahre sind kein
+  Datum mehr. Vierstellige Jahre und ISO-Angaben liest es wie bisher.
+- `CSV\StringHelper::detectDelimiterByConsistency()` hält ein Dezimalkomma je Zeile nicht mehr für das Trennzeichen,
+  wenn ein anderes Zeichen die meisten Zeilen gleich zerlegt.
+- `MediaHelper::transcribeWhisper()` schreibt den gesprochenen Text in kein Protokoll: Whisper läuft mit
+  `--verbose False`, Fehlerzeilen nennen nur das Ende des Fehlerkanals. Neu: `ShellResult::errorTail()`.
 
 ### 2.26.0 — Lesen in linearer Zeit, eine Ladestelle für fremdes XML
 
