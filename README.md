@@ -948,6 +948,20 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.27.0 — Zeitstempel in CSV-Feldern, Whisper ohne Text im Protokoll
+
+- Ein ungequotetes CSV-Feld mit Zone, Sekundenbruchteilen oder ohne Sekunden (`2026-07-01T08:00:00Z`,
+  `2026-07-01 08:00:00 +0200`, `2026-07-01T08:00`) behält beim Schreiben seinen Text; vorher kam eine zerstörte
+  Zeichenfolge heraus. Ein Datum mit Excel-Textpräfix (`'2026-07-01`) behält seine Schreibweise, vorher stand dort die
+  Uhrzeit des Laufs. `DateHelper::detectDateTimeFormat()` liefert für solche Zeitstempel weiter `'strtotime'`, jetzt als
+  `DateHelper::FORMAT_STRTOTIME`: kein Format für `date()`.
+- **Verhaltensänderung:** `DateHelper::parseDateTime()` liefert sie in der Zone des Werts statt in UTC, derselbe
+  Zeitpunkt. `2026-07-01T00:30` lag in Berlin bisher auf dem 30.06.
+- `CSV\StringHelper::detectDelimiterByConsistency()` hält ein Dezimalkomma je Zeile nicht mehr für das Trennzeichen,
+  wenn ein anderes Zeichen die meisten Zeilen gleich zerlegt.
+- `MediaHelper::transcribeWhisper()` schreibt den gesprochenen Text in kein Protokoll: Whisper läuft mit
+  `--verbose False`, Fehlerzeilen nennen nur das Ende des Fehlerkanals. Neu: `ShellResult::errorTail()`.
+
 ### 2.26.0 — Lesen in linearer Zeit, eine Ladestelle für fremdes XML
 
 - Neu: `XmlHelper::loadUntrusted()` lädt fremdes XML in ein vorhandenes `DOMDocument`, weist Entity-Deklarationen und
