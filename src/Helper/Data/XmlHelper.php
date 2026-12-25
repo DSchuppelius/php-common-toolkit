@@ -90,7 +90,7 @@ class XmlHelper extends HelperAbstract {
             throw new MalformedDocumentException('Ungültiges XML-Dokument: ' . ($errors[0] ?? 'Unbekannter Fehler'));
         }
         if (self::declaresEntities($document)) {
-            throw new MalformedDocumentException('XML-Dokument mit Entity-Deklarationen wird nicht gelesen');
+            throw new MalformedDocumentException('XML-Dokument mit Entity-Deklarationen in der DOCTYPE wird nicht gelesen');
         }
         if (!$allowDoctype && $document->doctype !== null) {
             throw new MalformedDocumentException('XML-Dokument mit DOCTYPE wird nicht gelesen');
