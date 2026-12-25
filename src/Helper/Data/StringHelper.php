@@ -1603,15 +1603,17 @@ class StringHelper {
     }
 
     /**
-     * Entfernt in XML 1.0 unzulässige Steuerzeichen aus einem String.
+     * Entfernt in XML 1.0 unzulässige Zeichen aus einem String.
      *
      * Erlaubt bleiben Tab (0x09), LF (0x0A) und CR (0x0D); alle übrigen
-     * C0-Steuerzeichen (0x00–0x08, 0x0B, 0x0C, 0x0E–0x1F) werden entfernt.
+     * C0-Steuerzeichen (0x00–0x08, 0x0B, 0x0C, 0x0E–0x1F) werden entfernt, ebenso
+     * U+FFFE, U+FFFF und als UTF-8 geschriebene einzelne Surrogate.
      * Druckbare Zeichen, Umlaute und sonstiges Unicode bleiben unangetastet –
      * im Gegensatz zu {@see sanitizePrintable()}, das auch diese verwirft.
      *
      * Die Prüfung ist byteweise (kein /u-Modifier): Da C0-Steuerbytes in gültigem
-     * UTF-8 nie als Folgebytes auftreten, ist das für UTF-8 wie für Latin-1 sicher
+     * UTF-8 nie als Folgebytes auftreten (und 0xED/0xEF dort nur am Zeichenanfang
+     * stehen), ist das für UTF-8 wie für Latin-1 sicher
      * und kann bei ungültigem UTF-8 nicht den ganzen String verwerfen.
      *
      * Nötig, weil solche Zeichen (z.B. aus fehlerhaften PDF-/CSV-Extraktionen)
@@ -1624,7 +1626,7 @@ class StringHelper {
         if ($input === null || $input === '') {
             return '';
         }
-        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $input) ?? '';
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]|\xEF\xBF[\xBE\xBF]|\xED[\xA0-\xBF][\x80-\xBF]/', '', $input) ?? '';
     }
 
     /**

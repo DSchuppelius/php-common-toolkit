@@ -23,6 +23,14 @@ final class CurrencyCodeIsTest extends BaseTestCase {
         $this->assertNotContains('DJV', array_map(static fn (CurrencyCode $code): string => $code->value, CurrencyCode::cases()));
     }
 
+    public function test_current_iso_currencies_are_known(): void {
+        foreach (['SLE', 'STN', 'VES', 'XCG', 'ZWG'] as $code) {
+            $currency = CurrencyCode::fromCode($code);
+            $this->assertFalse($currency->isHistorical(), $code);
+            $this->assertNotSame($code, $currency->getLabel(), "$code ohne Bezeichnung");
+        }
+    }
+
     public function test_is_with_exact_string(): void {
         $this->assertTrue(CurrencyCode::Euro->is('EUR'));
         $this->assertTrue(CurrencyCode::USDollar->is('USD'));

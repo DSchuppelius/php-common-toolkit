@@ -47,6 +47,14 @@ class StringHelperTest extends BaseTestCase {
         $this->assertSame('', StringHelper::stripInvalidXmlChars(null));
     }
 
+    public function test_strip_invalid_xml_chars_removes_noncharacters_and_surrogates(): void {
+        // Alle vier lehnt libxml ab; U+FFFD, U+D7FF und U+E000 daneben sind gültig
+        $this->assertSame('ab', StringHelper::stripInvalidXmlChars("a\u{FFFE}\u{FFFF}\xED\xA0\x80\xED\xBF\xBFb"));
+        $valid = "\u{FFFD}\u{D7FF}\u{E000}\u{1F600}";
+        $this->assertSame($valid, StringHelper::stripInvalidXmlChars($valid));
+        $this->assertSame("\xEF\xED\xE4", StringHelper::stripInvalidXmlChars("\xEF\xED\xE4"), 'Latin-1');
+    }
+
     public function test_to_sepa_restricted_charset(): void {
         // Umlaute/Akzente gefaltet; erlaubte Sonderzeichen (/ - ? : ( ) . , ' +) bleiben.
         $this->assertSame('Rechnung Nr. 12/2026 (Jan)', StringHelper::toSepaRestrictedCharset('Rechnung Nr. 12/2026 (Jan)'));

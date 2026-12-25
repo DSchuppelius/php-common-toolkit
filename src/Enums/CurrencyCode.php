@@ -173,12 +173,14 @@ enum CurrencyCode: string {
     case SaintHelenaPound = 'SHP'; // SHP - St. Helena-Pfund
     case SlovenianTolar = 'SIT'; // SIT - Slowenischer Tolar
     case SlovakKoruna = 'SKK'; // SKK - Slowakische Krone
+    case NewSierraLeoneanLeone = 'SLE'; // SLE - Sierra-leonischer Leone
     case SierraLeoneanLeone = 'SLL'; // SLL - Sierra-Leone-Leone
     case SomaliShilling = 'SOS'; // SOS - Somali-Schilling
     case SurinameseDollar = 'SRD'; // SRD - Surinamischer Dollar
     case SurinameseGuilder = 'SRG'; // SRG - Surinamischer Gulden
     case SouthSudanesePound = 'SSP'; // SSP - Südsudanesisches Pfund
     case SaoTomeDobraOld = 'STD'; // STD - São-Tomé-Dobra - alt
+    case SaoTomeDobra = 'STN'; // STN - São-toméischer Dobra
     case ElSalvadorColon = 'SVC'; // SVC - El-Salvador-Colón
     case SyrianPound = 'SYP'; // SYP - Syrisches Pfund
     case SwaziLilangeni = 'SZL'; // SZL - Swasiland-Lilangeni
@@ -201,11 +203,13 @@ enum CurrencyCode: string {
     case UzbekistaniSom = 'UZS'; // UZS - Usbekischer Soʻm
     case VenezuelanBolivarOld = 'VEB'; // VEB - Venezuelanischer Bolivar - alt
     case VenezuelanBolivar = 'VED'; // VED - Venezuelanischer Bolivar
+    case VenezuelanBolivarSoberano = 'VES'; // VES - Venezolanischer Bolívar Soberano
     case VietnameseDong = 'VND'; // VND - Vietnamesischer Dong
     case VanuatuVatu = 'VUV'; // VUV - Vanuatu-Vatu
     case SamoanTala = 'WST'; // WST - Samoanischer Tala
     case CFAFrancBEAC = 'XAF'; // XAF - CFA-Franc BEAC
     case EastCaribbeanDollar = 'XCD'; // XCD - Ostkaribischer Dollar
+    case CaribbeanGuilder = 'XCG'; // XCG - Karibischer Gulden
     case CFAFrancBCEAO = 'XOF'; // XOF - CFA-Franc BCEAO
     case CFPFranc = 'XPF'; // XPF - CFP-Franc
     case YemeniRial = 'YER'; // YER - Jemenitischer Rial
@@ -214,6 +218,7 @@ enum CurrencyCode: string {
     case ZambianKwacha = 'ZMW'; // ZMW - Sambischer Kwacha
     case ZaireOld = 'ZRN'; // ZRN - Zaire - alt
     case ZimbabweDollarOld = 'ZWD'; // ZWD - Simbabwe-Dollar - alt
+    case ZimbabweGold = 'ZWG'; // ZWG - Simbabwe-Gold
     case ZimbabweDollarSecondOld = 'ZWR'; // ZWR - Simbabwe-Dollar - alt
 
     public function getLabel(): string {
@@ -376,11 +381,13 @@ enum CurrencyCode: string {
             self::SaintHelenaPound => 'St. Helena-Pfund',
             self::SlovenianTolar => 'Slowenischer Tolar',
             self::SlovakKoruna => 'Slowakische Krone',
+            self::NewSierraLeoneanLeone => 'Sierra-leonischer Leone',
             self::SierraLeoneanLeone => 'Sierra-Leone-Leone',
             self::SomaliShilling => 'Somali-Schilling',
             self::SurinameseDollar => 'Surinamischer Dollar',
             self::SurinameseGuilder => 'Surinamischer Gulden',
             self::SouthSudanesePound => 'Südsudanesisches Pfund',
+            self::SaoTomeDobra => 'São-toméischer Dobra',
             self::SaoTomeDobraOld => 'São-Tomé-Dobra - alt',
             self::ElSalvadorColon => 'El-Salvador-Colón',
             self::SyrianPound => 'Syrisches Pfund',
@@ -403,11 +410,13 @@ enum CurrencyCode: string {
             self::UruguayanPeso => 'Uruguayischer Peso',
             self::UzbekistaniSom => 'Usbekischer Soʻm',
             self::VenezuelanBolivarOld => 'Venezuelanischer Bolivar - alt',
+            self::VenezuelanBolivarSoberano => 'Venezolanischer Bolívar Soberano',
             self::VenezuelanBolivar => 'Venezuelanischer Bolivar',
             self::VietnameseDong => 'Vietnamesischer Dong',
             self::VanuatuVatu => 'Vanuatu-Vatu',
             self::SamoanTala => 'Samoanischer Tala',
             self::CFAFrancBEAC => 'CFA-Franc BEAC',
+            self::CaribbeanGuilder => 'Karibischer Gulden',
             self::EastCaribbeanDollar => 'Ostkaribischer Dollar',
             self::CFAFrancBCEAO => 'CFA-Franc BCEAO',
             self::CFPFranc => 'CFP-Franc',
@@ -417,6 +426,7 @@ enum CurrencyCode: string {
             self::ZambianKwacha => 'Sambischer Kwacha',
             self::ZaireOld => 'Zaire - alt',
             self::ZimbabweDollarOld => 'Simbabwe-Dollar - alt',
+            self::ZimbabweGold => 'Simbabwe-Gold',
             self::ZimbabweDollarSecondOld => 'Simbabwe-Dollar - alt', // @phpstan-ignore match.alwaysTrue
             default => $this->value, // Fallback
         };
