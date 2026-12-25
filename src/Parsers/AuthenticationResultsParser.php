@@ -111,9 +111,12 @@ final class AuthenticationResultsParser {
      *
      * Kopfzeilen werden oben angefügt (RFC 8601 Abschnitt 4.1); alles unter
      * der eigenen kann der Absender geschrieben haben. Deshalb gilt die erste
-     * Kopfzeile von oben, deren authserv-id in `$trustedAuthservIds` steht
-     * (ohne Groß-/Kleinschreibung, IDN als A-Label verglichen). Kopfzeilen
-     * fremder Dienste werden übersprungen, ohne dass ihr Rest gelesen wird.
+     * Kopfzeile von oben, deren authserv-id in `$trustedAuthservIds` steht.
+     * Verglichen werden die Bytes ohne ASCII-Groß-/Kleinschreibung; eine IDN
+     * gilt in beiden Formen (U- und A-Label). Unicode-Varianten wie vollbreite
+     * Punkte oder ein weiches Trennzeichen gelten nicht: Der Eingangsserver
+     * hält sie für fremd und lässt sie stehen. Kopfzeilen fremder Dienste
+     * werden übersprungen, ohne dass ihr Rest gelesen wird.
      *
      * Eine Kopfzeile ohne authserv-id (Microsoft 365) zählt nur mit
      * `$acceptTopmostWithoutAuthservId` und nur an erster Stelle: Eine solche
@@ -136,9 +139,8 @@ final class AuthenticationResultsParser {
     public static function selectTrusted(iterable $headerValues, array $trustedAuthservIds, bool $acceptTopmostWithoutAuthservId = false, bool $arc = false): ?AuthenticationResults {
         $trusted = [];
         foreach ($trustedAuthservIds as $id) {
-            $key = self::authservKey($id);
-            if ($key !== '') {
-                $trusted[$key] = true;
+            foreach (self::authservForms($id) as $form) {
+                $trusted[$form] = true;
             }
         }
 
@@ -162,7 +164,7 @@ final class AuthenticationResultsParser {
 
             $isTrusted = $authservId === null
                 ? $acceptTopmostWithoutAuthservId && $position === 1
-                : isset($trusted[self::authservKey($authservId)]);
+                : isset($trusted[strtolower($authservId)]);
             if (!$isTrusted) {
                 continue;
             }
@@ -517,15 +519,28 @@ final class AuthenticationResultsParser {
     // Hilfen
     // ========================================================================
 
-    /** Vergleichsform: IDN als A-Label, sonst kleingeschrieben. */
-    private static function authservKey(string $id): string {
+    /**
+     * Schreibweisen einer vertrauten authserv-id: wie angegeben, als A-Label
+     * und als U-Label. Abgebildet wird nur diese Seite, nie die Kopfzeile.
+     *
+     * @return list<string>
+     */
+    private static function authservForms(string $id): array {
         $id = trim($id);
         if ($id === '') {
-            return '';
+            return [];
         }
+        $forms = [strtolower($id)];
         $ascii = idn_to_ascii($id, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+        if ($ascii !== false && $ascii !== '') {
+            $forms[] = strtolower($ascii);
+            $unicode = idn_to_utf8($ascii, IDNA_NONTRANSITIONAL_TO_UNICODE, INTL_IDNA_VARIANT_UTS46);
+            if ($unicode !== false && $unicode !== '') {
+                $forms[] = strtolower($unicode);
+            }
+        }
 
-        return $ascii !== false && $ascii !== '' ? strtolower($ascii) : mb_strtolower($id, 'UTF-8');
+        return $forms;
     }
 
     private function label(): string {
