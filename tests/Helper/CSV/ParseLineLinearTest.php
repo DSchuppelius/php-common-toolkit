@@ -20,6 +20,7 @@ use Tests\Contracts\BaseTestCase;
 /**
  * parseLineToFields() liest eine Zeile in linearer Zeit und zerlegt sie wie
  * die frühere Fassung, die je Enclosure Feldanfang und Zeilenrest neu prüfte.
+ * Auch ein offenes Feld über viele physische Zeilen kostet lineare Zeit.
  */
 class ParseLineLinearTest extends BaseTestCase {
     /**
@@ -46,6 +47,47 @@ class ParseLineLinearTest extends BaseTestCase {
         $this->assertLessThan(2.0, $seconds);
     }
 
+    public function test_open_field_over_many_lines_is_joined_in_linear_time(): void {
+        $lines = ['a;"offen', ...array_fill(0, 40_000, 'Zeile mit ""Text"";1'), 'Ende";b', 'c;d'];
+
+        $start = hrtime(true);
+        $logical = iterator_to_array(StringHelper::iterateLogicalLines($lines, ';'), false);
+        $seconds = (hrtime(true) - $start) / 1e9;
+
+        $this->assertSame([implode("\n", array_slice($lines, 0, -1)), 'c;d'], $logical);
+        $this->assertLessThan(3.0, $seconds);
+    }
+
+    public function test_joined_lines_match_check_of_the_whole_buffer(): void {
+        mt_srand(4180);
+        $alphabet = ['"', '"', '"', ';', ',', ' ', 'a', '1'];
+        for ($run = 0; $run < 3_000; $run++) {
+            $lines = [];
+            for ($count = mt_rand(1, 6); $count > 0; $count--) {
+                $line = '';
+                for ($i = mt_rand(0, 7); $i > 0; $i--) {
+                    $line .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+                }
+                $lines[] = $line;
+            }
+
+            $expected = [];
+            $buffer = '';
+            foreach ($lines as $line) {
+                $buffer .= ($buffer !== '' ? "\n" : '') . $line;
+                if (!StringHelper::hasMultilineFields($buffer, ';')) {
+                    $expected[] = $buffer;
+                    $buffer = '';
+                }
+            }
+            if (trim($buffer) !== '') {
+                $expected[] = $buffer;
+            }
+
+            $this->assertSame($expected, iterator_to_array(StringHelper::iterateLogicalLines($lines, ';'), false), (string) json_encode($lines));
+        }
+    }
+
     public function test_result_matches_char_by_char_reference(): void {
         mt_srand(20261225);
         $alphabet = ['"', '"', '"', '"', ';', ';', ',', "\t", ' ', ' ', "\n", "\r", 'a', '1', "'", "\0", 'ü'];
@@ -57,6 +99,9 @@ class ParseLineLinearTest extends BaseTestCase {
                 $line .= $alphabet[mt_rand(0, count($alphabet) - 1)];
             }
             $delimiter = $delimiters[mt_rand(0, count($delimiters) - 1)];
+            if (preg_match('/(?:^|[' . $delimiter . '])[ \t]*"(?:"")+(?!")/', $line) === 1) {
+                continue; // ungerade Folge ab drei: zuerst nach RFC 4180 gelesen (DecodeTest)
+            }
 
             $expected = $this->referenceFields($line, $delimiter, '"');
             try {

@@ -519,17 +519,18 @@ final class StringHelper extends BaseStringHelper {
      * das bleibt so — `;"Text\nweiter"` ist auch mit "," ein offenes Feld.
      * Im gequoteten Feld ist "" ein escaptes Quote, ein einzelnes Quote
      * schließt; was danach folgt, zählt als ungequotet.
+     *
+     * @param bool $inQuotes Der Text setzt ein offenes Feld fort.
      */
-    private static function endsInsideQuotedField(string $csv, string $delimiter, string $enclosure): bool {
+    private static function endsInsideQuotedField(string $csv, string $delimiter, string $enclosure, bool $inQuotes = false): bool {
         if ($enclosure === '' || !str_contains($csv, $enclosure)) {
-            return false;
+            return $enclosure !== '' && $inQuotes;
         }
 
         $encLen = strlen($enclosure);
         $delimLen = strlen($delimiter);
         $len = strlen($csv);
-        $inQuotes = false;
-        $atFieldStart = true;
+        $atFieldStart = !$inQuotes;
 
         for ($i = 0; $i < $len;) {
             if ($inQuotes) {
@@ -608,11 +609,14 @@ final class StringHelper extends BaseStringHelper {
      */
     public static function iterateLogicalLines(iterable $lines, string $delimiter = ',', string $enclosure = '"'): Generator {
         $buffer = '';
+        $open = false;
 
         foreach ($lines as $line) {
             $buffer .= ($buffer !== '' ? "\n" : '') . $line;
 
-            if (!self::hasMultilineFields($buffer, $delimiter, $enclosure)) {
+            // Nur die neue Zeile lesen: Ein offenes Feld kann über Tausende Zeilen gehen.
+            $open = self::endsInsideQuotedField($line, $delimiter, $enclosure, $open);
+            if (!$open) {
                 yield $buffer;
                 $buffer = '';
             }
@@ -648,10 +652,46 @@ final class StringHelper extends BaseStringHelper {
      * @param string $line          Eingabezeile (z. B. aus einer CSV-Datei)
      * @param string $delimiter     Das Trennzeichen.
      * @param string $enclosure     Das Einschlusszeichen.
+     * @param bool   $literalQuotes Ein Enclosure mitten in einem ungequoteten Feld ist ein Zeichen
+     *                              (`Gasthaus "Zur Post" GmbH`, `3" Rohr`) statt eines Fehlers. Am
+     *                              Feldanfang öffnet es weiter ein gequotetes Feld.
      * @return list<string>         Der Array der Felder.
      * @throws RuntimeException     Wenn die CSV-Zeile ungültig ist.
      */
-    public static function parseLineToFields(string $line, string $delimiter, string $enclosure): array {
+    public static function parseLineToFields(string $line, string $delimiter, string $enclosure, bool $literalQuotes = false): array {
+        $error = null;
+        $oddRunClosed = false;
+        try {
+            $fields = self::tokenizeLine($line, $delimiter, $enclosure, $literalQuotes, false, $oddRunClosed);
+        } catch (RuntimeException $e) {
+            $error = $e;
+            $fields = [];
+        }
+
+        // `""";a"` ist nach RFC 4180 das Feld `";a`, nicht das Feld `"""` und ein Rest.
+        // Geht die Zeile so nicht auf, gilt die Lesart für mehrfach gewrappte Exporte.
+        if ($oddRunClosed) {
+            try {
+                $strict = self::tokenizeLine($line, $delimiter, $enclosure, $literalQuotes, true);
+                if (self::decodeRfc4180($strict, $enclosure) !== null) {
+                    return $strict;
+                }
+            } catch (RuntimeException) {
+            }
+        }
+
+        return $error === null ? $fields : throw $error;
+    }
+
+    /**
+     * Ein Durchgang von {@see parseLineToFields()}.
+     *
+     * @param bool $strictRuns   Eine ungerade Folge ab drei Enclosures am Feldanfang öffnet nur.
+     * @param bool $oddRunClosed Meldet, ob eine solche Folge ein Feld geschlossen hat.
+     * @return list<string>
+     * @throws RuntimeException Wenn die CSV-Zeile ungültig ist.
+     */
+    private static function tokenizeLine(string $line, string $delimiter, string $enclosure, bool $literalQuotes, bool $strictRuns, bool &$oddRunClosed = false): array {
         $result = [];
         $len = strlen($line);
         $special = $delimiter . $enclosure;
@@ -680,8 +720,12 @@ final class StringHelper extends BaseStringHelper {
                     continue;
                 }
                 if ($inQuotes && self::closesField($line, $i, $openedAt, $openingRun, $delimiter, $enclosure, $outerSpace, $contentEnd)) {
-                    $inQuotes = false;
-                    continue;
+                    $oddRun = $openingRun % 2 === 1 && $i === $openedAt + $openingRun - 1;
+                    if (!$oddRun || !$strictRuns) {
+                        $oddRunClosed = $oddRunClosed || $oddRun;
+                        $inQuotes = false;
+                        continue;
+                    }
                 }
                 // Einzelnes Quote DIREKT nach einem Delimiter im gequoteten Feld,
                 // das KEIN doppeltes Quote ("") einleitet -> ungültig (z. B. '"A,"B"').
@@ -691,7 +735,7 @@ final class StringHelper extends BaseStringHelper {
                 if ($inQuotes && $prev === $delimiter && ($line[$i + 1] ?? '') !== $enclosure) {
                     throw new RuntimeException('Ungültige CSV-Zeile – Delimiter nach Quote-Ende ohne neues Feld');
                 }
-                if (!$inQuotes && $prev !== $delimiter) {
+                if (!$inQuotes && $prev !== $delimiter && ($openedAt >= $fieldStart || !$literalQuotes)) {
                     throw new RuntimeException("Ungültige CSV-Zeile – Unerwartetes Enclosure bei Index $i (Zeilenlänge $len)");
                 }
             }
@@ -753,7 +797,8 @@ final class StringHelper extends BaseStringHelper {
      * v2.24.0 schloss jedes Enclosure vor dem Trennzeichen das Feld —
      * `"Artikel ""A""; rot"` zerfiel am `;` im Text. Mehrfach gewrappte Felder
      * (gerade öffnend: `""60,00""`, `""""abc"""`) schließen wie bisher an jeder
-     * Folge, ebenso ein Feld nur aus Enclosures.
+     * Folge, ebenso ein Feld nur aus Enclosures (eine ungerade Folge ab drei nur,
+     * wenn die Zeile nach RFC 4180 nicht aufgeht, siehe {@see parseLineToFields()}).
      */
     private static function closingRun(string $line, int $i, int $openedAt, int $openingRun, string $enclosure): bool {
         if ($openingRun % 2 === 0 || $i < $openedAt + $openingRun) {
@@ -779,14 +824,49 @@ final class StringHelper extends BaseStringHelper {
      * Die Toleranzen des Tokenizers gelten unverändert (doppelt gewrappte und
      * gemischt gequotete Felder); was er ablehnt, lehnt auch diese Funktion ab.
      *
+     * @param bool $preferRfc4180 Ist die Zeile durchgehend nach RFC 4180 gequotet, wird das Feld
+     *                            `""""` zu `"` statt leer - für Zeilen aus einem Schreiber, der sich an
+     *                            RFC 4180 hält ({@see encodeLine()}, fputcsv()). Ohne Angabe gilt es wie in
+     *                            doppelt gewrappten Exporten als leer.
+     * @param bool $literalQuotes Wie in {@see parseLineToFields()}.
      * @return list<string>
      * @throws RuntimeException Wenn die CSV-Zeile ungültig ist.
      */
-    public static function parseLineToValues(string $line, string $delimiter, string $enclosure = '"'): array {
-        return array_map(
-            static fn (string $field): string => self::decodeField($field, $enclosure),
-            self::parseLineToFields($line, $delimiter, $enclosure)
-        );
+    public static function parseLineToValues(string $line, string $delimiter, string $enclosure = '"', bool $preferRfc4180 = false, bool $literalQuotes = false): array {
+        $fields = self::parseLineToFields($line, $delimiter, $enclosure, $literalQuotes);
+        if ($preferRfc4180 && $enclosure !== '') {
+            $values = self::decodeRfc4180($fields, $enclosure);
+            if ($values !== null) {
+                return $values;
+            }
+        }
+
+        return array_map(static fn (string $field): string => self::decodeField($field, $enclosure), $fields);
+    }
+
+    /**
+     * Inhalte roher Felder streng nach RFC 4180; null, wenn ein Feld mehrfach gewrappt ist.
+     *
+     * @param list<string> $fields
+     * @return list<string>|null
+     */
+    private static function decodeRfc4180(array $fields, string $enclosure): ?array {
+        $encLen = strlen($enclosure);
+        $values = [];
+        foreach ($fields as $field) {
+            $trimmed = trim($field, " \t\r\n");
+            if (!str_starts_with($trimmed, $enclosure)) {
+                $values[] = $field;
+                continue;
+            }
+            $inner = substr($trimmed, $encLen, -$encLen);
+            if (str_contains(str_replace($enclosure . $enclosure, '', $inner), $enclosure)) {
+                return null;
+            }
+            $values[] = str_replace($enclosure . $enclosure, $enclosure, $inner);
+        }
+
+        return $values;
     }
 
     /**
