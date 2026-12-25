@@ -901,8 +901,9 @@ class DateHelper {
         }
 
         if ($format === self::FORMAT_STRTOTIME) {
-            $timestamp = strtotime($value);
-            return DateTimeImmutable::createFromFormat('U', (string) $timestamp) ?: null;
+            // Derselbe Zeitpunkt wie strtotime(), aber in der Zone des Werts: Über den
+            // Unix-Zeitstempel stand er in UTC, "00:30" fiel damit auf den Vortag.
+            return new DateTimeImmutable($value);
         }
 
         return DateTimeImmutable::createFromFormat($format, $value) ?: null;
