@@ -39,9 +39,9 @@ class ParseLineLinearTest extends BaseTestCase {
 
     #[DataProvider('longLines')]
     public function test_long_line_is_read_in_linear_time(string $line): void {
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         $fields = StringHelper::parseLineToFields($line, ';', '"');
-        $seconds = (hrtime(true) - $start) / 1e9;
+        $seconds = self::cpuSeconds() - $start;
 
         $this->assertSame($line, implode(';', $fields));
         $this->assertLessThan(2.0, $seconds);
@@ -50,9 +50,9 @@ class ParseLineLinearTest extends BaseTestCase {
     public function test_open_field_over_many_lines_is_joined_in_linear_time(): void {
         $lines = ['a;"offen', ...array_fill(0, 40_000, 'Zeile mit ""Text"";1'), 'Ende";b', 'c;d'];
 
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         $logical = iterator_to_array(StringHelper::iterateLogicalLines($lines, ';'), false);
-        $seconds = (hrtime(true) - $start) / 1e9;
+        $seconds = self::cpuSeconds() - $start;
 
         $this->assertSame([implode("\n", array_slice($lines, 0, -1)), 'c;d'], $logical);
         $this->assertLessThan(3.0, $seconds);

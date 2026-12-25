@@ -257,9 +257,9 @@ class HTMLSanitizerTest extends BaseTestCase {
 
     #[DataProvider('deeplyNested')]
     public function test_deep_nesting_costs_linear_time(string $tags, int $times): void {
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         $clean = $this->sanitizer->clean(str_repeat($tags, $times) . 'tief<script>geheim</script>');
-        $seconds = (hrtime(true) - $start) / 1e9;
+        $seconds = self::cpuSeconds() - $start;
 
         $this->assertStringContainsString('tief', $clean);
         $this->assertStringNotContainsString('geheim', $clean);
@@ -282,10 +282,10 @@ class HTMLSanitizerTest extends BaseTestCase {
 
     #[DataProvider('costlyForParsers')]
     public function test_input_built_against_the_parsers_costs_linear_time(string $html): void {
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         $this->sanitizer->clean($html);
 
-        $this->assertLessThan(3.0, (hrtime(true) - $start) / 1e9);
+        $this->assertLessThan(3.0, self::cpuSeconds() - $start);
     }
 
     public function test_many_attributes_keep_the_element_and_the_text(): void {

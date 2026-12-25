@@ -121,11 +121,11 @@ class XmlHelperUntrustedTest extends BaseTestCase {
         }
         $bomb = "<?xml version=\"1.0\"?><!DOCTYPE a [$entities]><a b=\"&e9;\"/>";
 
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         foreach ([$bomb, self::utf16($bomb), '<!-- -->' . substr($bomb, 21)] as $xml) {
             $this->assertFalse(XmlHelper::safeLoadString($xml, LIBXML_PARSEHUGE));
         }
-        $this->assertLessThan(5.0, (hrtime(true) - $start) / 1e9);
+        $this->assertLessThan(5.0, self::cpuSeconds() - $start);
 
         // Ohne DOCTYPE wirkt das Flag: mehr als 256 Ebenen.
         $deep = '<?xml version="1.0" encoding="UTF-8"?>' . str_repeat('<a>', 1_000) . str_repeat('</a>', 1_000);

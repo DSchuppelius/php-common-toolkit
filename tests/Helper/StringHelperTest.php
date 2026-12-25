@@ -882,9 +882,9 @@ class StringHelperTest extends BaseTestCase {
         $text = str_repeat('Zahlungsgrund für März; ', 90_000);
         $this->assertGreaterThan(2_000_000, strlen($text));
 
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         $parts = StringHelper::splitTextToArray($text, PHP_INT_MAX, 27);
-        $seconds = (hrtime(true) - $start) / 1e9;
+        $seconds = self::cpuSeconds() - $start;
 
         $this->assertSame(trim($text), implode('', $parts));
         $this->assertLessThan(2.0, $seconds);

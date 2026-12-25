@@ -35,4 +35,17 @@ abstract class BaseTestCase extends TestCase {
         }
         return $content;
     }
+
+    /**
+     * Rechenzeit dieses Prozesses in Sekunden, für Tests mit Zeitschranke:
+     * Die Uhr liefe auf einem ausgelasteten Rechner weiter.
+     */
+    protected static function cpuSeconds(): float {
+        $usage = getrusage();
+        if ($usage === false) {
+            self::markTestSkipped('getrusage() liefert keine Rechenzeit.');
+        }
+
+        return $usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1e6;
+    }
 }

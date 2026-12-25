@@ -104,14 +104,14 @@ class XLSXDocumentParserLimitsTest extends BaseTestCase {
         gc_collect_cycles();
         $rss = $this->residentKilobytes();
 
-        $start = hrtime(true);
+        $start = self::cpuSeconds();
         try {
             XLSXDocumentParser::fromFile($file, true, null, XLSXDocumentParser::DEFAULT_MAX_UNCOMPRESSED_BYTES, 100);
             $this->fail('Die Zeilengrenze muss greifen.');
         } catch (DocumentLimitExceededException $e) {
             $this->assertSame(DocumentLimitExceededException::KIND_ROWS, $e->getKind());
         }
-        $this->assertLessThan(1.5, (hrtime(true) - $start) / 1e9);
+        $this->assertLessThan(1.5, self::cpuSeconds() - $start);
         if ($rss !== null) {
             $this->assertLessThan(60_000, $this->residentKilobytes() - $rss, 'Kein DOM des ganzen Blatts.');
         }
