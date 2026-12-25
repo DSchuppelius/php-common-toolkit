@@ -157,17 +157,16 @@ class ICalendarParserTest extends BaseTestCase {
     }
 
     public function test_many_exceptions_and_values_cost_linear_time(): void {
-        $dates = [];
-        for ($i = 0; $i < 100000; $i++) {
-            $dates[] = gmdate('Ymd\THis\Z', 946_720_800 + $i * 3600);
-        }
-        $event = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nEXDATE:" . implode(',', $dates) . "\r\nRRULE:FREQ=DAILY;COUNT=9000\r\nEND:VEVENT\r\n";
-        $values = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nRRULE:FREQ=MONTHLY;INTERVAL=99999999999999999999;BYDAY=99MO;BYSETPOS=" . implode(',', range(1, 100000)) . "\r\nEND:VEVENT\r\n";
+        $event = static function (int $n): string {
+            $dates = array_map(static fn (int $i): string => gmdate('Ymd\THis\Z', 946_720_800 + $i * 3600), range(0, $n - 1));
 
-        $start = self::cpuSeconds();
-        $this->assertCount(31, $this->expand($event, '2022-01-01', '2022-02-01'));
-        $this->assertSame([], $this->expand($values, '2022-01-01', '2022-02-01'));
-        $this->assertLessThan(5.0, self::cpuSeconds() - $start);
+            return "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nEXDATE:" . implode(',', $dates) . "\r\nRRULE:FREQ=DAILY;COUNT=9000\r\nEND:VEVENT\r\n";
+        };
+        $values = static fn (int $n): string => "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nRRULE:FREQ=MONTHLY;INTERVAL=99999999999999999999;BYDAY=99MO;BYSETPOS=" . implode(',', range(1, $n)) . "\r\nEND:VEVENT\r\n";
+        $expand = fn (string $input): array => $this->expand($input, '2022-01-01', '2022-02-01');
+
+        $this->assertCount(31, self::assertLinearTime(100_000, $event, $expand));
+        $this->assertSame([], self::assertLinearTime(100_000, $values, $expand));
     }
 
     public function test_size_limit(): void {

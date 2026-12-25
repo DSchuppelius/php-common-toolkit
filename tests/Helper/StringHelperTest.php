@@ -887,15 +887,10 @@ class StringHelperTest extends BaseTestCase {
     }
 
     public function test_split_text_to_array_is_linear(): void {
-        $text = str_repeat('Zahlungsgrund für März; ', 90_000);
-        $this->assertGreaterThan(2_000_000, strlen($text));
+        $text = static fn (int $n): string => str_repeat('Zahlungsgrund für März; ', $n);
+        $parts = self::assertLinearTime(90_000, $text, static fn (string $input): array => StringHelper::splitTextToArray($input, PHP_INT_MAX, 27));
 
-        $start = self::cpuSeconds();
-        $parts = StringHelper::splitTextToArray($text, PHP_INT_MAX, 27);
-        $seconds = self::cpuSeconds() - $start;
-
-        $this->assertSame(trim($text), implode('', $parts));
-        $this->assertLessThan(2.0, $seconds);
+        $this->assertSame(trim($text(90_000)), implode('', $parts));
     }
 
     /** @return string[] */

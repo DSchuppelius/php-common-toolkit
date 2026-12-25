@@ -24,38 +24,32 @@ use Tests\Contracts\BaseTestCase;
  */
 class ParseLineLinearTest extends BaseTestCase {
     /**
-     * @return array<string, array{0: string}>
+     * @return array<string, array{callable(int): string}>
      */
     public static function longLines(): array {
         return [
-            'verdoppelte Enclosures' => ['"a' . str_repeat('""', 500_000) . '";b'],
-            'Enclosure vor Umbruch' => ['"a' . str_repeat("\"\"\n", 330_000) . '";b'],
-            'Enclosure vor Leerraum' => ['"a' . str_repeat('"" ', 330_000) . '";b'],
-            'Enclosure vor Trennzeichen' => ['"a' . str_repeat('"";', 330_000) . '";b'],
-            'lange öffnende Folge' => [str_repeat('"', 400_001) . 'a' . str_repeat(' "";', 150_000) . '";b'],
-            'Leerraum vor dem Feld' => [str_repeat(' ', 500_000) . '"' . str_repeat('""', 250_000) . '"'],
+            'verdoppelte Enclosures' => [static fn (int $n): string => '"a' . str_repeat('""', 5 * $n) . '";b'],
+            'Enclosure vor Umbruch' => [static fn (int $n): string => '"a' . str_repeat("\"\"\n", 3 * $n) . '";b'],
+            'Enclosure vor Leerraum' => [static fn (int $n): string => '"a' . str_repeat('"" ', 3 * $n) . '";b'],
+            'Enclosure vor Trennzeichen' => [static fn (int $n): string => '"a' . str_repeat('"";', 3 * $n) . '";b'],
+            'lange öffnende Folge' => [static fn (int $n): string => str_repeat('"', 4 * $n + 1) . 'a' . str_repeat(' "";', $n) . '";b'],
+            'Leerraum vor dem Feld' => [static fn (int $n): string => str_repeat(' ', 5 * $n) . '"' . str_repeat('""', 2 * $n) . '"'],
         ];
     }
 
+    /** @param callable(int): string $line */
     #[DataProvider('longLines')]
-    public function test_long_line_is_read_in_linear_time(string $line): void {
-        $start = self::cpuSeconds();
-        $fields = StringHelper::parseLineToFields($line, ';', '"');
-        $seconds = self::cpuSeconds() - $start;
+    public function test_long_line_is_read_in_linear_time(callable $line): void {
+        $fields = self::assertLinearTime(100_000, $line, static fn (string $text): array => StringHelper::parseLineToFields($text, ';', '"'));
 
-        $this->assertSame($line, implode(';', $fields));
-        $this->assertLessThan(2.0, $seconds);
+        $this->assertSame($line(100_000), implode(';', $fields));
     }
 
     public function test_open_field_over_many_lines_is_joined_in_linear_time(): void {
-        $lines = ['a;"offen', ...array_fill(0, 40_000, 'Zeile mit ""Text"";1'), 'Ende";b', 'c;d'];
+        $lines = static fn (int $n): array => ['a;"offen', ...array_fill(0, $n, 'Zeile mit ""Text"";1'), 'Ende";b', 'c;d'];
+        $logical = self::assertLinearTime(40_000, $lines, static fn (array $input): array => iterator_to_array(StringHelper::iterateLogicalLines($input, ';'), false));
 
-        $start = self::cpuSeconds();
-        $logical = iterator_to_array(StringHelper::iterateLogicalLines($lines, ';'), false);
-        $seconds = self::cpuSeconds() - $start;
-
-        $this->assertSame([implode("\n", array_slice($lines, 0, -1)), 'c;d'], $logical);
-        $this->assertLessThan(3.0, $seconds);
+        $this->assertSame([implode("\n", array_slice($lines(40_000), 0, -1)), 'c;d'], $logical);
     }
 
     public function test_joined_lines_match_check_of_the_whole_buffer(): void {
