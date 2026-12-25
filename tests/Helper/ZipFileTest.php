@@ -569,6 +569,100 @@ class ZipFileTest extends BaseTestCase {
         // maxEntries: 1 greift nicht, weil übersprungene Einträge nicht zählen.
     }
 
+    /** @return array<string, string> Relativer Pfad -> Inhalt, Verzeichnisse mit "/" am Ende. */
+    private function tree(string $directory): array {
+        $tree = [];
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST);
+        /** @var \SplFileInfo $file */
+        foreach ($iterator as $file) {
+            $name = str_replace('\\', '/', substr($file->getPathname(), strlen($directory) + 1));
+            $tree[$file->isDir() ? "$name/" : $name] = $file->isDir() ? '' : (string) file_get_contents($file->getPathname());
+        }
+        ksort($tree);
+
+        return $tree;
+    }
+
+    /**
+     * @param array<string, string> $entries
+     * @param (callable(string): bool)|null $skipEntry
+     * @return array<string, string>
+     */
+    private function extractRaw(array $entries, ?int $maxEntries = null, ?callable $skipEntry = null): array {
+        $archive = $this->createTempFile('roh.zip', $this->buildRawZipBinary($entries));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . uniqid('ziel');
+        ZipFile::extract($archive, $target, false, $maxEntries, null, null, $skipEntry);
+
+        return $this->tree($target);
+    }
+
+    /** `zip -r . ` und ältere Python-Fassungen schreiben den Ordner selbst als ersten Eintrag. */
+    public function test_extract_accepts_an_entry_for_the_archive_root(): void {
+        $this->assertSame(['a.txt' => 'A', 'b/' => '', 'b/c.txt' => 'C'], $this->extractRaw(['./' => '', './a.txt' => 'A', './b/' => '', './b/c.txt' => 'C', 'b/../' => '']));
+    }
+
+    public function test_extract_renames_windows_reserved_names(): void {
+        $this->assertSame(
+            ['_CON' => '1', '_nul/' => '', '_nul/x/' => '', '_nul/x/_aux.csv' => '2', 'console.txt' => '3'],
+            $this->extractRaw(['CON' => '1', 'nul/x/aux.csv' => '2', 'console.txt' => '3'])
+        );
+    }
+
+    /** Archive aus Windows-Werkzeugen trennen mit `\`, auch am Ende eines Verzeichnisses. */
+    public function test_extract_reads_backslash_directories(): void {
+        $this->assertSame(['dir/' => '', 'dir/a.txt' => 'A'], $this->extractRaw(['dir\\' => '', 'dir\\a.txt' => 'A']));
+    }
+
+    public function test_extract_filter_sees_the_resulting_path(): void {
+        $asked = [];
+        $tree = $this->extractRaw(
+            ['dir/' => '', './a.txt' => 'A', 'x/../evil.php' => 'B', 'dir\\evil.php' => 'C', 'evil.php/.' => 'D'],
+            null,
+            static function (string $entry) use (&$asked): bool {
+                $asked[] = $entry;
+
+                return str_ends_with($entry, '.php');
+            }
+        );
+
+        $this->assertSame(['a.txt', 'evil.php', 'dir/evil.php'], $asked);
+        $this->assertSame([], array_filter($tree, static fn (string $content): bool => in_array($content, ['B', 'C', 'D'], true)));
+        $this->assertSame('A', $tree['a.txt']);
+    }
+
+    /** Verzeichnisse kosten Platz im Dateisystem, auch wenn kein Datei-Eintrag sie zählt. */
+    public function test_extract_limits_directories_with_max_entries(): void {
+        $entries = [];
+        foreach (range(1, 21) as $number) {
+            $entries["ordner$number/"] = '';
+        }
+        $archive = $this->createTempFile('ordner.zip', $this->buildRawZipBinary($entries));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel_ordner';
+
+        try {
+            ZipFile::extract($archive, $target, false, 2);
+            $this->fail('DocumentLimitExceededException erwartet.');
+        } catch (DocumentLimitExceededException $e) {
+            $this->assertSame(DocumentLimitExceededException::KIND_ENTRIES, $e->getKind());
+        }
+        $this->assertCount(20, $this->tree($target));
+
+        // Ein tiefer Ordner je Datei bleibt erlaubt.
+        $this->assertCount(12, $this->extractRaw(['a/b/c/d/e/1.txt' => '1', 'f/g/h/i/j/2.txt' => '2'], 2));
+    }
+
+    public function test_extract_checks_the_limit_before_creating_directories(): void {
+        $archive = $this->createTempFile('grenze.zip', $this->buildRawZipBinary(['1.txt' => '1', 'neu/2.txt' => '2']));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel_grenze';
+
+        try {
+            ZipFile::extract($archive, $target, false, 1);
+            $this->fail('DocumentLimitExceededException erwartet.');
+        } catch (DocumentLimitExceededException) {
+            $this->assertSame(['1.txt' => '1'], $this->tree($target));
+        }
+    }
+
     public function test_extract_filter_does_not_bypass_the_zip_slip_check(): void {
         $this->skipIfNoZipExtension();
 

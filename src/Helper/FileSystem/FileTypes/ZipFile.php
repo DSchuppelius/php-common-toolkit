@@ -32,6 +32,9 @@ use ZipArchive;
  * Datei, Mailanhang); welche Datei es war, weiß der Aufrufer.
  */
 class ZipFile extends HelperAbstract {
+    /** So viele Verzeichnisse je erlaubtem Datei-Eintrag legt {@see extract()} mit `maxEntries` höchstens an. */
+    public const DIRECTORIES_PER_ENTRY = 10;
+
     /** @var array<string> Gültige MIME-Types für ZIP-Dateien */
     private const ZIP_MIME_TYPES = [
         'application/zip',
@@ -183,17 +186,23 @@ class ZipFile extends HelperAbstract {
      * Dateien bleiben liegen — das Aufräumen des Zielordners gehört dem
      * Aufrufer, der ihn angelegt hat.
      *
+     * Unter Windows reservierte Namen (`aux.csv`) bekommen ein `_` davor, ein
+     * Eintrag für den Zielordner selbst (`./`) entfällt.
+     *
      * @param string $file ZIP-Datei, die extrahiert werden soll.
      * @param string $destinationFolder Zielverzeichnis.
      * @param bool $deleteSourceFile Ob die ZIP-Datei nach dem Extrahieren gelöscht werden soll.
-     * @param int|null $maxEntries Maximale Anzahl Datei-Einträge (null = unbegrenzt).
+     * @param int|null $maxEntries Maximale Anzahl Datei-Einträge (null = unbegrenzt); höchstens
+     *        {@see DIRECTORIES_PER_ENTRY} mal so viele Verzeichnisse legt der Aufruf an.
      * @param int|null $maxBytes Maximale entpackte Gesamtbytes (null = unbegrenzt).
      * @param float|null $maxRatio Maximales Verhältnis entpackt/komprimiert (null = unbegrenzt).
      * @param (callable(string): bool)|null $skipEntry Liefert true für Einträge, die nicht entpackt werden
-     *        sollen (z. B. ausführbare Endungen in hochgeladenen Paketen). Übersprungene Einträge werden
-     *        weder geschrieben noch auf die Limits angerechnet; die Zip-Slip-Prüfung gilt trotzdem.
+     *        sollen (z. B. ausführbare Endungen in hochgeladenen Paketen). Gefragt wird nach dem Pfad, der
+     *        im Zielordner entstünde, nicht nach der Schreibweise im Archiv (`x/../a.php`). Übersprungene
+     *        Einträge werden weder geschrieben noch auf die Limits angerechnet; die Zip-Slip-Prüfung gilt trotzdem.
      * @throws Exception Falls die Datei nicht extrahiert werden kann.
-     * @throws InvalidArgumentException Falls ein Path-Traversal-Angriff erkannt wird oder ein Limit-Parameter ungültig ist.
+     * @throws InvalidArgumentException Falls ein Path-Traversal-Angriff erkannt wird, ein Eintrag eine Datei
+     *         zugleich als Verzeichnis braucht oder ein Limit-Parameter ungültig ist.
      * @throws DocumentLimitExceededException Falls ein Limit (Einträge, Bytes, Kompressionsverhältnis) überschritten wird — Art über getKind().
      */
     public static function extract(
@@ -243,6 +252,7 @@ class ZipFile extends HelperAbstract {
 
         $totalBytes = 0;
         $fileCount = 0;
+        $directoryCount = 0;
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $entryName = $zip->getNameIndex($i);
@@ -255,6 +265,11 @@ class ZipFile extends HelperAbstract {
             $targetPath = $destinationReal . $entryName;
             $targetPathReal = self::normalizePath($targetPath);
 
+            // `./` und leere Namen meinen den Zielordner selbst.
+            if ($targetPathReal . DIRECTORY_SEPARATOR === $destinationReal) {
+                continue;
+            }
+
             // Zip-Slip-Prüfung: Ist der Zielpfad innerhalb des Zielverzeichnisses?
             if (!str_starts_with($targetPathReal, $destinationReal)) {
                 $zip->close();
@@ -265,28 +280,48 @@ class ZipFile extends HelperAbstract {
                 );
             }
 
+            $segments = array_map(
+                static fn (string $segment): string => File::isWindowsReservedName($segment) ? "_$segment" : $segment,
+                explode(DIRECTORY_SEPARATOR, substr($targetPathReal, strlen($destinationReal)))
+            );
+            // Ein Verzeichnis endet auf einen Trenner, auch auf `\`, `/.` und `/..`.
+            $isDirectory = preg_match('~[/\\\\]\.{0,2}$~D', $entryName) === 1;
+
             // Vom Aufrufer ausgeschlossene Einträge: weder schreiben noch zählen.
             // Die Zip-Slip-Prüfung davor gilt trotzdem — ein Ausbruchspfad bleibt
             // ein Angriff, auch wenn der Eintrag übersprungen würde.
-            if ($skipEntry !== null && !str_ends_with($entryName, '/') && $skipEntry($entryName) === true) {
+            if ($skipEntry !== null && !$isDirectory && $skipEntry(implode('/', $segments)) === true) {
                 continue;
             }
 
-            // Verzeichnis erstellen falls nötig
-            $targetDir = dirname($targetPathReal);
-            if (!Folder::exists($targetDir)) {
-                Folder::create($targetDir, 0755, true);
+            if (!$isDirectory) {
+                $fileCount++;
+                if ($maxEntries !== null && $fileCount > $maxEntries) {
+                    $zip->close();
+                    self::throwLimitExceeded(DocumentLimitExceededException::KIND_ENTRIES, $maxEntries, "ZIP-Archiv überschreitet das Entry-Limit von $maxEntries Datei-Einträgen.", $fileCount, basename($file));
+                }
             }
 
-            // Ist es ein Verzeichnis? (endet mit /)
-            if (str_ends_with($entryName, '/')) {
+            // Fehlende Verzeichnisse einzeln anlegen, damit das Limit vor dem nächsten greift.
+            $targetDir = rtrim($destinationReal, DIRECTORY_SEPARATOR);
+            foreach ($isDirectory ? $segments : array_slice($segments, 0, -1) as $segment) {
+                $targetDir .= DIRECTORY_SEPARATOR . $segment;
+                if (is_dir($targetDir)) {
+                    continue;
+                }
+                $directoryCount++;
+                if ($maxEntries !== null && $directoryCount > $maxEntries * self::DIRECTORIES_PER_ENTRY) {
+                    $zip->close();
+                    self::throwLimitExceeded(DocumentLimitExceededException::KIND_ENTRIES, $maxEntries, "ZIP-Archiv legt zu viele Verzeichnisse für ein Entry-Limit von $maxEntries Datei-Einträgen an.", $directoryCount, basename($file));
+                }
+                if (!@mkdir($targetDir, 0755) && !is_dir($targetDir)) {
+                    $zip->close();
+                    self::rejectEntry($number, file_exists($targetDir), $file);
+                }
+            }
+
+            if ($isDirectory) {
                 continue;
-            }
-
-            $fileCount++;
-            if ($maxEntries !== null && $fileCount > $maxEntries) {
-                $zip->close();
-                self::throwLimitExceeded(DocumentLimitExceededException::KIND_ENTRIES, $maxEntries, "ZIP-Archiv überschreitet das Entry-Limit von $maxEntries Datei-Einträgen.", $fileCount, basename($file));
             }
 
             // Deklarierte Größe und Kompressionsverhältnis vorab prüfen, damit
@@ -321,7 +356,13 @@ class ZipFile extends HelperAbstract {
                 self::throwLimitExceeded(DocumentLimitExceededException::KIND_BYTES, $maxBytes, "ZIP-Archiv überschreitet das Byte-Limit von $maxBytes Bytes (entpackt).", $totalBytes, basename($file));
             }
 
-            File::write($targetPathReal, $content);
+            // Nicht über Folder/File: Deren Meldungen und debug-Zeilen nennen den Pfad.
+            $targetFile = $targetDir . DIRECTORY_SEPARATOR . end($segments);
+            if (@file_put_contents($targetFile, $content) === false) {
+                $zip->close();
+                self::rejectEntry($number, is_dir($targetFile), $file);
+            }
+            File::forgetCaches($targetFile);
         }
 
         $zip->close();
@@ -505,6 +546,19 @@ class ZipFile extends HelperAbstract {
         self::logError($message);
 
         throw new $exceptionClass($archive === null ? $message : "$message: $archive");
+    }
+
+    /**
+     * Ein Eintrag ließ sich nicht schreiben - an seinem Inhalt (derselbe Pfad
+     * als Datei und als Verzeichnis) oder am Zielordner.
+     *
+     * @throws Exception
+     */
+    private static function rejectEntry(int $number, bool $isConflict, string $archive): never {
+        if ($isConflict) {
+            self::rejectArchive(InvalidArgumentException::class, "Eintrag $number braucht denselben Pfad als Datei und als Verzeichnis", $archive);
+        }
+        self::rejectArchive(Exception::class, "Fehler beim Schreiben von Eintrag $number", $archive);
     }
 
     /**
