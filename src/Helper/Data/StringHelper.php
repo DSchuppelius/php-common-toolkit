@@ -2615,18 +2615,32 @@ class StringHelper {
             return $trimEmpty ? [] : array_fill(0, $count, '');
         }
 
-        $text = trim($text);
-        $parts = [];
-
-        for ($i = 0; $i < $count; $i++) {
-            $part = mb_substr($text, $i * $length, $length);
-            if ($trimEmpty && $part === '') {
-                break;
-            }
-            $parts[] = $part;
+        if ($count < 1) {
+            return [];
         }
 
-        return $parts;
+        $text = trim($text);
+        if ($length < 1) {
+            // Ohne Blocklänge gibt es keine Blöcke; negativ zählt sie wie in mb_substr() vom Ende.
+            $parts = [];
+            for ($i = 0; $i < $count; $i++) {
+                $part = mb_substr($text, $i * $length, $length);
+                if ($trimEmpty && $part === '') {
+                    break;
+                }
+                $parts[] = $part;
+            }
+
+            return $parts;
+        }
+
+        // Ein Durchgang statt mb_substr() je Block: das zählt jedes Mal vom Textanfang.
+        if ($count <= intdiv(PHP_INT_MAX, $length)) {
+            $text = mb_substr($text, 0, $count * $length);
+        }
+        $parts = mb_str_split($text, $length);
+
+        return $trimEmpty ? $parts : array_pad($parts, $count, '');
     }
 
     /**

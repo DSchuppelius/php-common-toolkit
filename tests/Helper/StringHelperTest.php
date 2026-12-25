@@ -855,4 +855,56 @@ class StringHelperTest extends BaseTestCase {
             $this->assertNull(StringHelper::trimToNull($missing));
         }
     }
+
+    /** Die Blöcke stimmen Byte für Byte mit dem Zerlegen per mb_substr() je Block überein. */
+    public function test_split_text_to_array_matches_block_wise_substr(): void {
+        mt_srand(20261225);
+        $alphabet = ['a', 'Z', '0', ' ', "\n", "\t", 'ä', 'ß', '€', "\u{00A0}", "\u{0301}", "\u{1D11E}", "\xC3", "\xFF", "\xE2\x82"];
+        for ($run = 0; $run < 3000; $run++) {
+            $text = '';
+            for ($i = mt_rand(0, 60); $i > 0; $i--) {
+                $text .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+            }
+            $count = mt_rand(0, 16);
+            $length = mt_rand(-3, 30);
+            foreach ([true, false] as $trimEmpty) {
+                $this->assertSame(
+                    $this->splitBlockWise($text, $count, $length, $trimEmpty),
+                    StringHelper::splitTextToArray($text, $count, $length, $trimEmpty),
+                    bin2hex($text) . " count=$count length=$length"
+                );
+            }
+        }
+        $this->assertSame(['abcd', 'ef'], StringHelper::splitTextToArray('abcdef', PHP_INT_MAX, 4));
+    }
+
+    public function test_split_text_to_array_is_linear(): void {
+        $text = str_repeat('Zahlungsgrund für März; ', 90_000);
+        $this->assertGreaterThan(2_000_000, strlen($text));
+
+        $start = hrtime(true);
+        $parts = StringHelper::splitTextToArray($text, PHP_INT_MAX, 27);
+        $seconds = (hrtime(true) - $start) / 1e9;
+
+        $this->assertSame(trim($text), implode('', $parts));
+        $this->assertLessThan(2.0, $seconds);
+    }
+
+    /** @return string[] */
+    private function splitBlockWise(string $text, int $count, int $length, bool $trimEmpty): array {
+        if (trim($text) === '') {
+            return $trimEmpty ? [] : array_fill(0, $count, '');
+        }
+        $text = trim($text);
+        $parts = [];
+        for ($i = 0; $i < $count; $i++) {
+            $part = mb_substr($text, $i * $length, $length);
+            if ($trimEmpty && $part === '') {
+                break;
+            }
+            $parts[] = $part;
+        }
+
+        return $parts;
+    }
 }
