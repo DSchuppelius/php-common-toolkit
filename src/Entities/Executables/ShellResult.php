@@ -35,4 +35,19 @@ final class ShellResult {
     public function isSuccessful(): bool {
         return $this->exitCode === 0 && !$this->timedOut;
     }
+
+    /**
+     * Die letzten nicht leeren Zeilen der Fehlerausgabe, je Zeile gekuerzt - fuer
+     * Fehlermeldungen: genug fuer die Diagnose, ohne die ganze Ausgabe oder die
+     * Standardausgabe weiterzureichen. Eine Fortschrittsanzeige (Wagenruecklauf)
+     * zaehlt je Stand als Zeile.
+     */
+    public function errorTail(int $lines = 5, int $lineLength = 300): string {
+        $filled = array_filter(preg_split('/\r\n|\n|\r/', $this->errorOutput) ?: [], static fn (string $line): bool => trim($line) !== '');
+
+        return implode("\n", array_map(
+            static fn (string $line): string => mb_strlen($line) > $lineLength ? mb_substr($line, 0, $lineLength) . ' ...' : rtrim($line),
+            array_slice($filled, -max(1, $lines))
+        ));
+    }
 }

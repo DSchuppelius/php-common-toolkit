@@ -862,8 +862,9 @@ Netz- noch Fremdprotokolle (http, tcp, concat, subfile, crypto, data …), und e
 abgelehnt. Wer `ffmpeg-info` in einer eigenen Konfiguration überschreibt, bekommt die Grenze trotzdem (eine
 eigene `-protocol_whitelist` bleibt stehen).
 
-`transcribeWhisper()` reicht die Datei an Whisper weiter; Whisper startet sein eigenes FFmpeg ohne diese Grenze.
-Fremde Dateien deshalb vorher mit `MediaHelper::convert()` in WAV wandeln und die WAV-Datei transkribieren.
+`transcribeWhisper()` gibt Whisper nie die Quelle selbst, sondern eine WAV aus dem eigenen, begrenzten FFmpeg (Whispers
+FFmpeg kennt die Grenze nicht). Der erkannte Text steht nur im Rückgabewert: Whisper läuft mit `--verbose False`, und
+Fehlerzeilen nennen nur das Ende seines Fehlerkanals.
 
 ### LibreOffice (`OfficeHelper`)
 

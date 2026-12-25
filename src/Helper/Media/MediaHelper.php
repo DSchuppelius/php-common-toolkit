@@ -390,9 +390,13 @@ final class MediaHelper extends ConfiguredHelperAbstract {
 
     /**
      * Startet Whisper auf der vorbereiteten WAV und liest die Ausgabedatei.
+     *
+     * Ohne `--verbose False` schreibt Whisper jedes erkannte Segment nach stdout.
+     * Der gesprochene Text gehoert in kein Protokoll: Die Fehlerzeile nennt nur
+     * das Ende des Fehlerkanals, die Standardausgabe wird nicht protokolliert.
      */
     private static function runWhisper(string $path, string $input, string $outputDir, string $model, string $modelDir, string $language, string $task, string $device, string $outputFormat, float $timeout): ?string {
-        $argv = [$path, $input, '--model', $model];
+        $argv = [$path, $input, '--model', $model, '--verbose', 'False'];
         if ($modelDir !== '') {
             $argv[] = '--model_dir';
             $argv[] = $modelDir;
@@ -403,10 +407,12 @@ final class MediaHelper extends ConfiguredHelperAbstract {
             $argv[] = $language;
         }
 
-        $output = [];
-        $returnCode = 0;
-        if (!Shell::execute($argv, $output, $returnCode, $timeout)) {
-            return self::logErrorAndReturn(null, sprintf('Whisper-Transkription fehlgeschlagen (Code %d): %s', $returnCode, implode("\n", $output)));
+        $result = Shell::run($argv, $timeout);
+        if ($result->timedOut) {
+            return self::logErrorAndReturn(null, sprintf('Whisper-Transkription fehlgeschlagen (Code %d): %s', Shell::EXIT_TIMEOUT, Shell::timeoutMessage($timeout)));
+        }
+        if (!$result->isSuccessful()) {
+            return self::logErrorAndReturn(null, sprintf('Whisper-Transkription fehlgeschlagen (Code %d): %s', (int) $result->exitCode, $result->errorTail()));
         }
 
         // Whisper benennt die Ausgabe nach der Eingabedatei.
@@ -415,7 +421,7 @@ final class MediaHelper extends ConfiguredHelperAbstract {
         if (!File::exists($outputFile)) {
             $files = glob($outputDir . '/*.' . $outputFormat) ?: [];
             if (empty($files)) {
-                return self::logErrorAndReturn(null, 'Whisper hat keine Ausgabedatei erstellt: ' . implode("\n", $output));
+                return self::logErrorAndReturn(null, 'Whisper hat keine Ausgabedatei erstellt: ' . $result->errorTail());
             }
             $outputFile = $files[0];
         }
