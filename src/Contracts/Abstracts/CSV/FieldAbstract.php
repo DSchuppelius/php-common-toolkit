@@ -25,6 +25,8 @@ class FieldAbstract implements FieldInterface {
     private int $enclosureRepeat = 0;
     private ?string $raw;
     private ?string $originalFormat = null;
+    /** @var string|null Schreibweise eines Zeitpunkts, die kein date()-Format wiedergibt (Zone, Sekundenbruchteile) */
+    private ?string $originalText = null;
     private CountryCode $country;
 
     /** @var string Leading whitespace für unquoted Fields (für Round-Trip-Erhaltung) */
@@ -174,16 +176,24 @@ class FieldAbstract implements FieldInterface {
     }
 
     /**
-     * Analysiert einen unquoted Wert und setzt typedValue sowie originalFormat.
+     * Analysiert einen unquoted Wert und setzt typedValue sowie originalFormat bzw. originalText.
      *
      * @param string $value Der zu analysierende Wert.
      */
     private function analyzeUnquotedValue(string $value): void {
         $this->typedValue = StringHelper::parseToTypedValue($value, $this->country);
+        $this->originalText = null;
 
         // Original-Format speichern für alle typisierten Werte (DateTime, Float, etc.)
         if ($this->typedValue instanceof DateTimeImmutable) {
-            $this->originalFormat = DateHelper::detectDateTimeFormat($value, $this->country);
+            // Derselbe Text, den parseToTypedValue() gelesen hat (ohne Rand und Excel-Präfix)
+            $text = CSVStringHelper::stripExcelTextPrefix(trim($value));
+            $format = DateHelper::detectDateTimeFormat($text, $this->country);
+            if ($format === null || $format === DateHelper::FORMAT_STRTOTIME) {
+                $this->originalText = $text;
+            } else {
+                $this->originalFormat = $format;
+            }
         } elseif (is_float($this->typedValue)) {
             // Excel-Präfix entfernen für korrekte Format-Erkennung
             $cleanedValue = CSVStringHelper::stripExcelTextPrefix($value);
@@ -254,12 +264,17 @@ class FieldAbstract implements FieldInterface {
     /**
      * Gibt den Wert als String zurück.
      *
-     * Floats werden im Original-Format ausgegeben, wenn erkannt.
+     * Floats werden im Original-Format ausgegeben, wenn erkannt. Ein Zeitpunkt,
+     * dessen Schreibweise kein Format wiedergibt (Zone, Sekundenbruchteile),
+     * behält seinen Text.
      * Falls kein Original-Format bekannt ist, wird das Country-Format verwendet.
      * Dies ermöglicht Round-Trip-Erhaltung bei CSV-Verarbeitung.
      */
     public function getValue(): string {
         if ($this->typedValue instanceof DateTimeImmutable) {
+            if ($this->originalText !== null) {
+                return $this->originalText;
+            }
             // Verwende das ursprüngliche Format wenn verfügbar
             if ($this->originalFormat) {
                 return $this->typedValue->format($this->originalFormat);
@@ -395,6 +410,7 @@ class FieldAbstract implements FieldInterface {
     public function withTypedValue(mixed $newValue): static {
         $clone = clone $this;
         $clone->raw = null;
+        $clone->originalText = null;
         $clone->typedValue = $newValue;
         return $clone;
     }

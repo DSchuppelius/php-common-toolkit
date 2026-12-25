@@ -27,6 +27,14 @@ class DateHelper {
     use ErrorLog;
 
     /**
+     * Antwort von {@see detectDateTimeFormat()} für einen lesbaren Zeitpunkt, dessen
+     * Schreibweise keines der geprüften Formate wiedergibt ("2026-07-01T08:00:00Z",
+     * Sekundenbruchteile, Zonenkürzel). Kein date()-Format: format('strtotime')
+     * deutet jeden Buchstaben als Platzhalter.
+     */
+    public const FORMAT_STRTOTIME = 'strtotime';
+
+    /**
      * Überprüft, ob ein DateTime-Objekt ohne Fehler erstellt wurde.
      *
      * @param DateTime|false $date Das zu überprüfende Datum.
@@ -892,7 +900,7 @@ class DateHelper {
             return DateTimeImmutable::createFromFormat('U', (string) $timestamp) ?: null;
         }
 
-        if ($format === 'strtotime') {
+        if ($format === self::FORMAT_STRTOTIME) {
             $timestamp = strtotime($value);
             return DateTimeImmutable::createFromFormat('U', (string) $timestamp) ?: null;
         }
@@ -921,7 +929,7 @@ class DateHelper {
      *
      * @param string $value Der DateTime-String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
-     * @return string|null Das erkannte Format oder null
+     * @return string|null Das erkannte Format, {@see FORMAT_STRTOTIME} (kein date()-Format!) oder null
      */
     public static function detectDateTimeFormat(string $value, CountryCode $country = CountryCode::Germany): ?string {
         return self::detectFormatInternal($value, $country);
@@ -932,7 +940,7 @@ class DateHelper {
      *
      * @param string $value Der DateTime-String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
-     * @return string|null Das erkannte Format oder null ('strtotime' für strtotime-Fallback)
+     * @return string|null Das erkannte Format oder null ({@see FORMAT_STRTOTIME} für den strtotime-Fallback)
      */
     /** @var array<string, string|false> Erkannte Formate je Wert und Land (false = kein Datum) */
     private static array $detectedFormats = [];
@@ -1032,7 +1040,7 @@ class DateHelper {
         if (strlen($value) >= 8 && preg_match('/^\d{4}-\d{2}-\d{2}/', $value)) {
             $timestamp = strtotime($value);
             if ($timestamp !== false) {
-                return 'strtotime'; // Spezial-Indikator für strtotime
+                return self::FORMAT_STRTOTIME;
             }
         }
 
