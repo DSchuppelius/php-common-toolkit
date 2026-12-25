@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Helper\CSV;
 
 use CommonToolkit\Helper\Data\CSV\StringHelper;
+use CommonToolkit\Parsers\CSVDocumentParser;
 use ERRORToolkit\LoggerRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
@@ -67,6 +68,33 @@ class ParseLineQuietTest extends BaseTestCase {
 
         $this->assertCount(2, $logical);
         $this->assertSame([], array_values(array_filter($records, static fn (string $line): bool => str_starts_with($line, 'error'))));
+    }
+
+    /** Weder Ausnahme noch Protokoll geben den Inhalt einer Zeile wieder. */
+    public function test_messages_name_position_not_content(): void {
+        $messages = [];
+        $records = $this->captureLog(static function () use (&$messages): void {
+            foreach (["Name;Betrag\nErika Geheim\"x;1", "Na\"Geheim;Betrag\n1;2"] as $csv) {
+                try {
+                    CSVDocumentParser::fromString($csv, ';');
+                } catch (RuntimeException $e) {
+                    $messages[] = $e->getMessage();
+                }
+            }
+            try {
+                CSVDocumentParser::fromString("Name;Betrag\nA;Geheim", ';')->sumColumnByName('Betrag', skipNonNumeric: false);
+            } catch (RuntimeException $e) {
+                $messages[] = $e->getMessage();
+            }
+            StringHelper::canParseCompleteCSVDataLine('Geheim ;"3,21001E+13"  ;"" x', ';');
+            StringHelper::canParseCompleteCSVDataLine('" Geheim" ; 3,21001E+13', ';');
+            StringHelper::checkStructure(['Geheim'], 'd');
+            StringHelper::matchColumns(['Geheim'], ['Muster']);
+        });
+
+        $this->assertNotSame([], $messages);
+        $this->assertStringContainsString('Zeile 2', $messages[0]);
+        $this->assertStringNotContainsString('Geheim', implode("\n", [...$messages, ...$records]));
     }
 
     /**

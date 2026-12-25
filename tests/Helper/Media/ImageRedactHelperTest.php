@@ -106,6 +106,67 @@ class ImageRedactHelperTest extends BaseTestCase {
         $this->assertGreaterThan(0xE0E0E0, imagecolorat($pixels, 10, 30) & 0xFFFFFF);
     }
 
+    /**
+     * Rohbild je EXIF-Ausrichtung so gebaut, dass es aufgerichtet immer
+     * dasselbe zeigt: 32x16, oben links rot.
+     */
+    public function test_every_exif_orientation_is_redacted_where_it_is_shown(): void {
+        if (!function_exists('exif_read_data')) {
+            $this->markTestSkipped('ext-exif fehlt');
+        }
+        foreach (range(1, 8) as $orientation) {
+            [$width, $height] = $orientation < 5 ? [32, 16] : [16, 32];
+            $raw = imagecreatetruecolor($width, $height);
+            for ($y = 0; $y < 16; $y++) {
+                for ($x = 0; $x < 32; $x++) {
+                    [$rawX, $rawY] = match ($orientation) {
+                        1 => [$x, $y],
+                        2 => [$width - 1 - $x, $y],
+                        3 => [$width - 1 - $x, $height - 1 - $y],
+                        4 => [$x, $height - 1 - $y],
+                        5 => [$y, $x],
+                        6 => [$y, $height - 1 - $x],
+                        7 => [$width - 1 - $y, $height - 1 - $x],
+                        8 => [$width - 1 - $y, $x],
+                    };
+                    imagesetpixel($raw, $rawX, $rawY, $x < 16 && $y < 8 ? 0xFF0000 : 0xFFFFFF);
+                }
+            }
+            ob_start();
+            imagejpeg($raw, null, 100);
+            $jpeg = $this->withExif((string) ob_get_clean(), $orientation);
+
+            $shown = $this->decode(ImageRedactHelper::redact($jpeg, 'image/jpeg', [], 100));
+            $this->assertSame([32, 16], [imagesx($shown), imagesy($shown)], "Ausrichtung $orientation");
+            $this->assertGreaterThan(0xE00000, imagecolorat($shown, 4, 4) & 0xFFFFFF, "Ausrichtung $orientation: oben links rot");
+            $this->assertLessThan(0x3000, imagecolorat($shown, 4, 4) & 0xFFFF, "Ausrichtung $orientation: oben links rot");
+
+            $pixels = $this->decode(ImageRedactHelper::redact($jpeg, 'image/jpeg', [['x' => 0.0, 'y' => 0.0, 'w' => 0.5, 'h' => 0.5]], 100));
+            for ($y = 0; $y < 16; $y++) {
+                for ($x = 0; $x < 32; $x++) {
+                    $color = imagecolorat($pixels, $x, $y);
+                    $this->assertFalse(($color >> 16 & 0xFF) > 0x80 && ($color & 0xFF) < 0x60, "Ausrichtung $orientation: Rest von Rot an $x/$y");
+                }
+            }
+            $this->assertGreaterThan(0xE0E0E0, imagecolorat($pixels, 28, 12) & 0xFFFFFF);
+        }
+    }
+
+    public function test_image_dimensions_are_limited_before_decoding(): void {
+        $png = $this->whiteImage('png');
+
+        $this->assertNull(ImageRedactHelper::redact($png, 'image/png', [], 92, 399));
+        $this->assertNotNull(ImageRedactHelper::redact($png, 'image/png', [], 92, 400));
+        $this->assertNotNull(ImageRedactHelper::redact($png, 'image/png', [], 92, null));
+
+        // Nur der Kopf sagt 30000x30000; dekodiert würden daraus 3,6 GB.
+        $header = 'IHDR' . pack('NNC5', 30000, 30000, 8, 2, 0, 0, 0);
+        $large = substr($png, 0, 8) . pack('N', 13) . $header . pack('N', crc32($header)) . substr($png, 33);
+        $before = memory_get_peak_usage(true);
+        $this->assertNull(ImageRedactHelper::redact($large, 'image/png', []));
+        $this->assertLessThan(50 * 1024 * 1024, memory_get_peak_usage(true) - $before);
+    }
+
     public function test_webp_when_gd_supports_it(): void {
         if (!function_exists('imagewebp')) {
             $this->markTestSkipped('GD ohne WebP');

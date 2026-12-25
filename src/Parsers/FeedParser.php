@@ -17,6 +17,7 @@ use CommonToolkit\Exceptions\Parsers\{DocumentLimitExceededException, MalformedD
 use CommonToolkit\Helper\Data\{StringHelper, XmlHelper};
 use DateTimeImmutable;
 use DateTimeZone;
+use DOMDocument;
 use ERRORToolkit\Traits\ErrorLog;
 use Exception;
 use SimpleXMLElement;
@@ -64,17 +65,11 @@ final class FeedParser {
             if (strlen($xml) > $maxBytes) {
                 throw new DocumentLimitExceededException("Feed größer als {$maxBytes} Byte.", DocumentLimitExceededException::KIND_BYTES, $maxBytes, strlen($xml));
             }
-            if (preg_match('/<!ENTITY/i', $xml) === 1) {
-                throw new MalformedDocumentException('Feed mit Entity-Deklarationen wird nicht gelesen.');
-            }
-            $root = XmlHelper::safeLoadString($xml, LIBXML_NOCDATA | LIBXML_COMPACT);
+            $document = new DOMDocument;
+            XmlHelper::loadUntrusted($document, $xml, LIBXML_NOCDATA | LIBXML_COMPACT, true);
+            $root = simplexml_import_dom($document);
             if (!$root instanceof SimpleXMLElement) {
                 throw new MalformedDocumentException('Feed ist kein gültiges XML-Dokument.');
-            }
-            // Die Textsuche oben sieht nur ASCII-kompatible Kodierungen; ein Feed in UTF-16 zeigt seine Entities erst geparst.
-            $doctype = dom_import_simplexml($root)->ownerDocument?->doctype;
-            if ($doctype !== null && ($doctype->entities->length > 0 || stripos((string) $doctype->internalSubset, '<!ENTITY') !== false)) {
-                throw new MalformedDocumentException('Feed mit Entity-Deklarationen wird nicht gelesen.');
             }
 
             $maxItems = max(1, $maxItems);

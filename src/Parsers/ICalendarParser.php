@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace CommonToolkit\Parsers;
 
 use CommonToolkit\Entities\ICalendar\{Document, Event, Property, Todo};
+use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Helper\FileSystem\File;
 use ERRORToolkit\Traits\ErrorLog;
 use RuntimeException;
@@ -26,8 +27,17 @@ use RuntimeException;
 final class ICalendarParser {
     use ErrorLog;
 
-    /** @throws RuntimeException if the data contains no VCALENDAR */
-    public static function fromString(string $data): Document {
+    /**
+     * @param int|null $maxBytes Largest accepted input in bytes (null = unlimited).
+     * @throws DocumentLimitExceededException if the data is larger than $maxBytes
+     * @throws RuntimeException if the data contains no VCALENDAR
+     */
+    public static function fromString(string $data, ?int $maxBytes = null): Document {
+        if ($maxBytes !== null && strlen($data) > $maxBytes) {
+            self::logError("iCalendar data larger than {$maxBytes} bytes.");
+
+            throw new DocumentLimitExceededException("iCalendar data larger than {$maxBytes} bytes.", DocumentLimitExceededException::KIND_BYTES, $maxBytes, strlen($data));
+        }
         $data = preg_replace('/^\xEF\xBB\xBF/', '', $data) ?? $data;
         $lines = preg_split('/\r\n|\r|\n/', preg_replace('/\r?\n[ \t]/', '', $data) ?? $data) ?: [];
 
@@ -87,8 +97,12 @@ final class ICalendarParser {
         return new Document($events, $calendarProperties, $todos);
     }
 
-    public static function fromFile(string $path): Document {
-        return self::fromString(File::read($path));
+    /**
+     * @param int|null $maxBytes Largest accepted file in bytes (null = unlimited).
+     * @throws DocumentLimitExceededException if the file is larger than $maxBytes
+     */
+    public static function fromFile(string $path, ?int $maxBytes = null): Document {
+        return self::fromString(File::read($path), $maxBytes);
     }
 
     /** name *(";" param "=" value) ":" value — parameter values may be quoted. */

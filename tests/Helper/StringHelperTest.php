@@ -47,6 +47,14 @@ class StringHelperTest extends BaseTestCase {
         $this->assertSame('', StringHelper::stripInvalidXmlChars(null));
     }
 
+    public function test_strip_invalid_xml_chars_removes_noncharacters_and_surrogates(): void {
+        // Alle vier lehnt libxml ab; U+FFFD, U+D7FF und U+E000 daneben sind gültig
+        $this->assertSame('ab', StringHelper::stripInvalidXmlChars("a\u{FFFE}\u{FFFF}\xED\xA0\x80\xED\xBF\xBFb"));
+        $valid = "\u{FFFD}\u{D7FF}\u{E000}\u{1F600}";
+        $this->assertSame($valid, StringHelper::stripInvalidXmlChars($valid));
+        $this->assertSame("\xEF\xED\xE4", StringHelper::stripInvalidXmlChars("\xEF\xED\xE4"), 'Latin-1');
+    }
+
     public function test_to_sepa_restricted_charset(): void {
         // Umlaute/Akzente gefaltet; erlaubte Sonderzeichen (/ - ? : ( ) . , ' +) bleiben.
         $this->assertSame('Rechnung Nr. 12/2026 (Jan)', StringHelper::toSepaRestrictedCharset('Rechnung Nr. 12/2026 (Jan)'));
@@ -854,5 +862,52 @@ class StringHelperTest extends BaseTestCase {
         foreach (['', "  \t", null, [], new \stdClass] as $missing) {
             $this->assertNull(StringHelper::trimToNull($missing));
         }
+    }
+
+    /** Die Blöcke stimmen Byte für Byte mit dem Zerlegen per mb_substr() je Block überein. */
+    public function test_split_text_to_array_matches_block_wise_substr(): void {
+        mt_srand(20261225);
+        $alphabet = ['a', 'Z', '0', ' ', "\n", "\t", 'ä', 'ß', '€', "\u{00A0}", "\u{0301}", "\u{1D11E}", "\xC3", "\xFF", "\xE2\x82"];
+        for ($run = 0; $run < 3000; $run++) {
+            $text = '';
+            for ($i = mt_rand(0, 60); $i > 0; $i--) {
+                $text .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+            }
+            $count = mt_rand(0, 16);
+            $length = mt_rand(-3, 30);
+            foreach ([true, false] as $trimEmpty) {
+                $this->assertSame(
+                    $this->splitBlockWise($text, $count, $length, $trimEmpty),
+                    StringHelper::splitTextToArray($text, $count, $length, $trimEmpty),
+                    bin2hex($text) . " count=$count length=$length"
+                );
+            }
+        }
+        $this->assertSame(['abcd', 'ef'], StringHelper::splitTextToArray('abcdef', PHP_INT_MAX, 4));
+    }
+
+    public function test_split_text_to_array_is_linear(): void {
+        $text = static fn (int $n): string => str_repeat('Zahlungsgrund für März; ', $n);
+        $parts = self::assertLinearTime(90_000, $text, static fn (string $input): array => StringHelper::splitTextToArray($input, PHP_INT_MAX, 27));
+
+        $this->assertSame(trim($text(90_000)), implode('', $parts));
+    }
+
+    /** @return string[] */
+    private function splitBlockWise(string $text, int $count, int $length, bool $trimEmpty): array {
+        if (trim($text) === '') {
+            return $trimEmpty ? [] : array_fill(0, $count, '');
+        }
+        $text = trim($text);
+        $parts = [];
+        for ($i = 0; $i < $count; $i++) {
+            $part = mb_substr($text, $i * $length, $length);
+            if ($trimEmpty && $part === '') {
+                break;
+            }
+            $parts[] = $part;
+        }
+
+        return $parts;
     }
 }

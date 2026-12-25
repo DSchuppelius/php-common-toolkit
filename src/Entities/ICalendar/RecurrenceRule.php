@@ -25,6 +25,15 @@ use InvalidArgumentException;
 final class RecurrenceRule {
     private const WEEKDAYS = ['MO' => 1, 'TU' => 2, 'WE' => 3, 'TH' => 4, 'FR' => 5, 'SA' => 6, 'SU' => 7];
 
+    /** Periods evaluated per call; with $windowStart they count from there. */
+    private const MAX_PERIODS = 10000;
+
+    /** Distinct values read per BY list; every period evaluates all of them. */
+    private const MAX_LIST = 400;
+
+    /** Larger intervals reach beyond any calendar and overflow the date arithmetic. */
+    private const MAX_INTERVAL = 100000;
+
     /**
      * @param list<array{0: int, 1: int}> $byDay       [ordinal (0 = every), ISO weekday]
      * @param list<int>                   $byMonthDay
@@ -71,7 +80,7 @@ final class RecurrenceRule {
 
         return new self(
             frequency: $frequency,
-            interval: max(1, (int) ($parts['INTERVAL'] ?? 1)),
+            interval: min(self::MAX_INTERVAL, max(1, (int) ($parts['INTERVAL'] ?? 1))),
             count: isset($parts['COUNT']) ? max(0, (int) $parts['COUNT']) : null,
             until: $until,
             byDay: $byDay,
@@ -103,14 +112,23 @@ final class RecurrenceRule {
      * Occurrence starts from DTSTART (inclusive, counted even if it does not
      * match the rule) up to and including $until of the window.
      *
+     * With $windowStart, occurrences between DTSTART and that moment may be
+     * left out: a rule without COUNT then starts right before the window, so
+     * a daily series is found however long ago it began.
+     *
      * @return list<DateTimeImmutable>
      */
-    public function occurrences(DateTimeImmutable $start, DateTimeImmutable $windowEnd, int $max = 1000): array {
+    public function occurrences(DateTimeImmutable $start, DateTimeImmutable $windowEnd, int $max = 1000, ?DateTimeImmutable $windowStart = null): array {
         $out = [$start];
         $generated = 1;
         $periodStart = $this->periodStart($start);
-        for ($period = 0; $period < 10000 && count($out) < $max; $period++) {
-            $candidates = $this->candidates($this->advance($periodStart, $period), $start);
+        $first = $windowStart !== null && $this->count === null ? $this->periodBefore($periodStart, $windowStart) : 0;
+        for ($period = $first; $period < $first + self::MAX_PERIODS && count($out) < $max; $period++) {
+            $from = $this->advance($periodStart, $period);
+            if ($from > $windowEnd || ($this->until !== null && $from > $this->until)) {
+                return $out;
+            }
+            $candidates = $this->candidates($from, $start);
             foreach ($candidates as $candidate) {
                 if ($candidate <= $start) {
                     continue;
@@ -142,6 +160,21 @@ final class RecurrenceRule {
         };
     }
 
+    /** Index of a period that ends before $moment, at most two periods earlier than necessary. */
+    private function periodBefore(DateTimeImmutable $periodStart, DateTimeImmutable $moment): int {
+        $moment = $moment->setTimezone($periodStart->getTimezone());
+        $months = ((int) $moment->format('Y') - (int) $periodStart->format('Y')) * 12 + (int) $moment->format('n') - (int) $periodStart->format('n');
+        $days = intdiv($moment->getTimestamp() - $periodStart->getTimestamp(), 86400);
+        $steps = match ($this->frequency) {
+            'DAILY' => $days,
+            'WEEKLY' => intdiv($days, 7),
+            'MONTHLY' => $months,
+            default => intdiv($months, 12),
+        };
+
+        return max(0, intdiv($steps, $this->interval) - 2);
+    }
+
     private function advance(DateTimeImmutable $periodStart, int $period): DateTimeImmutable {
         $steps = $period * $this->interval;
 
@@ -161,7 +194,14 @@ final class RecurrenceRule {
             'MONTHLY' => $this->monthDays($period, $start),
             default => $this->yearDays($period, $start),
         };
-        $days = array_values(array_filter($days, fn (DateTimeImmutable $d): bool => $this->matchesFilters($d)));
+        // Keyed by date: `BYDAY=FR,-1FR` names the last Friday twice, but it is one occurrence.
+        $unique = [];
+        foreach ($days as $day) {
+            if ($this->matchesFilters($day)) {
+                $unique[$day->format('Y-m-d')] = $day;
+            }
+        }
+        $days = array_values($unique);
         usort($days, static fn (DateTimeImmutable $a, DateTimeImmutable $b): int => $a <=> $b);
         $days = $this->applySetPos($days);
         $time = [(int) $start->format('H'), (int) $start->format('i'), (int) $start->format('s')];
@@ -280,6 +320,8 @@ final class RecurrenceRule {
 
     /** @return list<string> */
     private static function list(string $value): array {
-        return array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
+        $values = array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== '');
+
+        return array_slice(array_values(array_unique($values)), 0, self::MAX_LIST);
     }
 }

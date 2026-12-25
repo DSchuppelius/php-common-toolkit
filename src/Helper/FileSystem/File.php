@@ -1526,11 +1526,21 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
                 self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Schreiben in die Datei: $file");
             }
         }
+        self::forgetCaches($file);
+        self::logDebug("Daten erfolgreich in Datei geschrieben: $file");
+    }
+
+    /**
+     * Vergisst, was dieser Prozess über die Datei zu wissen glaubt - für
+     * Schreibwege, die nicht über {@see write()} gehen.
+     *
+     * @internal
+     */
+    public static function forgetCaches(string $file): void {
         // Ältere PHP-Versionen (belegt: 8.2) leeren den Stat-Cache bei chmod
         // nicht — Folgeabfragen im selben Prozess sähen sonst die alten Rechte.
         clearstatcache(true, $file);
         unset(self::$mimeTypeCache[$file]);
-        self::logDebug("Daten erfolgreich in Datei geschrieben: $file");
     }
 
     /**

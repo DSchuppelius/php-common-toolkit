@@ -183,18 +183,10 @@ class StringHelperHtmlToTextTest extends BaseTestCase {
         ];
     }
 
-    /**
-     * Mit beiden Optionen bleibt die Laufzeit linear; quadratisch bräuchte
-     * 1 MB hier Minuten. Die Grenze lässt Xdebug und langsamen Maschinen Luft.
-     */
+    /** Mit beiden Optionen bleibt die Laufzeit linear; quadratisch bräuchte 1 MB hier Minuten. */
     #[DataProvider('adversarialLinkProvider')]
     public function test_runtime_stays_linear_with_link_targets_and_blank_lines(string $unit): void {
-        $html = str_repeat($unit, intdiv(1_000_000, strlen($unit)));
-        $start = microtime(true);
-        StringHelper::htmlToText($html, true, true);
-        $seconds = microtime(true) - $start;
-
-        $this->assertLessThan(8.0, $seconds, sprintf('%d Byte brauchten %.2f s', strlen($html), $seconds));
+        self::assertLinearTime(1_000_000, static fn (int $bytes): string => str_repeat($unit, intdiv($bytes, strlen($unit))), static fn (string $html): string => StringHelper::htmlToText($html, true, true));
     }
 
     // ------------------------------------------------------------------
@@ -229,18 +221,10 @@ class StringHelperHtmlToTextTest extends BaseTestCase {
 
     /**
      * Bis 2.17.0 quadratisch: 125 KB wiederholter <style> ohne Endtag brauchten
-     * 1,1 s, 1 MB in der App rund 80 s. Linear sind es hier Bruchteile davon;
-     * die Grenzen lassen langsamen CI-Maschinen viel Luft.
+     * 1,1 s, 1 MB in der App rund 80 s.
      */
     #[DataProvider('adversarialProvider')]
     public function test_runtime_stays_linear_for_unclosed_constructs(string $unit): void {
-        foreach ([1_000_000 => 3.0, 4_000_000 => 10.0] as $bytes => $limit) {
-            $html = str_repeat($unit, intdiv($bytes, strlen($unit)));
-            $start = microtime(true);
-            StringHelper::htmlToText($html);
-            $seconds = microtime(true) - $start;
-
-            $this->assertLessThan($limit, $seconds, sprintf('%d Byte brauchten %.2f s', strlen($html), $seconds));
-        }
+        self::assertLinearTime(4_000_000, static fn (int $bytes): string => str_repeat($unit, intdiv($bytes, strlen($unit))), static fn (string $html): string => StringHelper::htmlToText($html));
     }
 }

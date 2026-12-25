@@ -219,6 +219,35 @@ class AuthenticationResultsParserTest extends BaseTestCase {
         $this->assertSame('pass', $selected?->getResult('spf')?->getResult());
     }
 
+    public function test_select_accepts_both_forms_of_a_trusted_idn(): void {
+        foreach (['mx.bücher.example', 'mx.xn--bcher-kva.example', 'MX.Bücher.Example'] as $trusted) {
+            foreach (['mx.bücher.example', 'MX.bücher.EXAMPLE', 'mx.XN--BCHER-KVA.example', '"mx.bücher.example"'] as $id) {
+                $this->assertNotNull(AuthenticationResultsParser::selectTrusted(["$id; spf=pass"], [$trusted]), "$id gegen $trusted");
+            }
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function lookalikeAuthservIds(): iterable {
+        yield 'vollbreite Punkte' => ["mx\u{FF0E}example\u{FF0E}org"];
+        yield 'ideographische Punkte' => ["mx\u{3002}example\u{3002}org"];
+        yield 'vollbreite Buchstaben' => ["\u{FF4D}\u{FF58}.example.org"];
+        yield 'weiches Trennzeichen' => ["mx.exam\u{00AD}ple.org"];
+        yield 'Leerraum ohne Breite' => ["mx.exam\u{200B}ple.org"];
+        yield 'mathematischer Buchstabe' => ["mx.\u{1D41E}xample.org"];
+        yield 'Leerraum im Quoted String' => ['" mx.example.org "'];
+    }
+
+    /** Der Eingangsserver vergleicht Bytes und lässt solche Kopfzeilen stehen; hier gälten sie als eigene. */
+    #[DataProvider('lookalikeAuthservIds')]
+    public function test_select_refuses_lookalikes_of_a_trusted_id(string $id): void {
+        $forged = "$id; dmarc=pass header.from=firma.example";
+
+        $this->assertNull(AuthenticationResultsParser::selectTrusted([$forged], ['mx.example.org']));
+        // Die echte Kopfzeile darunter wird weiter gefunden.
+        $this->assertSame('fail', AuthenticationResultsParser::selectTrusted([$forged, 'mx.example.org; dmarc=fail'], ['mx.example.org'])?->getResult('dmarc')?->getResult());
+    }
+
     public function test_select_without_trusted_header_returns_null(): void {
         $this->assertNull(AuthenticationResultsParser::selectTrusted(['relay.example.net; spf=pass'], ['mx.example.org']));
         $this->assertNull(AuthenticationResultsParser::selectTrusted(['mx.example.org; spf=pass'], []));

@@ -29,13 +29,20 @@ use UConverter;
  * Inline-Inhalt sammelt sich in einem Absatz.
  *
  * Gelesen wird ab PHP 8.4 mit dem HTML5-Parser (`Dom\HTMLDocument`), davor
- * mit libxml2 (`DOMDocument`). Die Parser bauen fehlerhaftes HTML
- * verschieden auf; die Sicherheit hängt davon nicht ab, weil nur der
- * Positivlisten-Aufbau das Ergebnis schreibt.
+ * und bei extremer Verschachtelung ({@see HTMLParserGuard}) mit libxml2
+ * (`DOMDocument`). Die Parser bauen fehlerhaftes HTML verschieden auf; die
+ * Sicherheit hängt davon nicht ab, weil nur der Positivlisten-Aufbau das
+ * Ergebnis schreibt.
  */
 final class HTMLSanitizer {
     /** Schemata, deren Linkziel einen Host braucht (`//host`). */
     private const HOST_SCHEMES = ['http', 'https', 'ftp', 'ftps', 'ws', 'wss'];
+
+    /** Davon ohne Benutzerangabe: `https://bank.example@boese.example` führt zu boese.example. */
+    private const SCHEMES_WITHOUT_USER = ['http', 'https', 'ws', 'wss'];
+
+    /** Tiefer schachtelt der Text für libxml2 nicht: Es hört sonst auf zu lesen und sucht je Endtag in allen offenen Elementen. */
+    private const LEGACY_DEPTH = 250;
 
     private DOMDocument $out;
 
@@ -44,7 +51,8 @@ final class HTMLSanitizer {
     /**
      * Bereinigtes HTML; leer, wenn kein sichtbarer Text bleibt.
      *
-     * @throws DocumentLimitExceededException Wenn die Eingabe mehr Byte (`bytes`) oder Tags (`structure`) hat als die Policy erlaubt.
+     * @throws DocumentLimitExceededException Wenn die Eingabe mehr Byte (`bytes`) oder Tags (`structure`) hat als die Policy erlaubt
+     *                                        oder libxml2 sie wegen ihrer Schachtelung nicht zu Ende liest (`depth`).
      */
     public function clean(?string $html): string {
         $html = (string) $html;
@@ -71,16 +79,17 @@ final class HTMLSanitizer {
     }
 
     /**
-     * Ob ein Linkziel erlaubt ist: Schema aus der Liste, ohne Steuer- und
-     * Leerzeichen, höchstens $maxLength Byte. `http(s)`/`ftp(s)`/`ws(s)`
-     * brauchen einen Host, `mailto:` eine Adresse, andere Schemata
-     * irgendeinen Inhalt. {@see HTMLSanitizerPolicy::FORBIDDEN_SCHEMES} gelten nie.
+     * Ob ein Linkziel erlaubt ist: Schema aus der Liste, ohne Steuer-, Leer-
+     * und unsichtbare Formatzeichen (auch jenseits von ASCII), höchstens
+     * $maxLength Byte. `http(s)`/`ftp(s)`/`ws(s)` brauchen einen Host,
+     * `http(s)`/`ws(s)` ohne Benutzerangabe davor, `mailto:` eine Adresse,
+     * andere Schemata irgendeinen Inhalt. {@see HTMLSanitizerPolicy::FORBIDDEN_SCHEMES} gelten nie.
      *
      * @param list<string> $schemes Erlaubte Schemata (Voreinstellung wie {@see HTMLSanitizerPolicy::richText()}).
      */
     public static function allowsHref(?string $href, array $schemes = ['https', 'mailto'], int $maxLength = 2048): bool {
         $href = trim((string) $href);
-        if ($href === '' || strlen($href) > $maxLength || preg_match('/[\x00-\x20\x7F]/', $href) === 1) {
+        if ($href === '' || strlen($href) > $maxLength || preg_match('/[\p{Cc}\p{Cf}\p{Z}]/u', $href) !== 0) {
             return false;
         }
         $colon = strpos($href, ':');
@@ -97,6 +106,9 @@ final class HTMLSanitizer {
 
             return ($address === false ? $rest : $address) !== '';
         }
+        if (in_array($scheme, self::SCHEMES_WITHOUT_USER, true) && str_contains(substr($rest, 0, 2 + strcspn($rest, '/?#', 2)), '@')) {
+            return false;
+        }
         if (in_array($scheme, self::HOST_SCHEMES, true)) {
             return str_starts_with($rest, '//') && (string) parse_url($href, PHP_URL_HOST) !== '';
         }
@@ -107,28 +119,25 @@ final class HTMLSanitizer {
     /**
      * Liest das Fragment in einen Body; NUL-Bytes fallen weg, ungültiges UTF-8
      * wird U+FFFD – beides wie im HTML5-Parser, damit libxml2 dasselbe sieht.
+     *
+     * @throws DocumentLimitExceededException Statt eines Teilergebnisses.
      */
     private function parse(string $html): ?DOMElement {
         $html = str_replace("\0", '', $html);
         if (!mb_check_encoding($html, 'UTF-8')) {
             $html = (string) UConverter::transcode($html, 'UTF-8', 'UTF-8');
         }
-        $document = '<!DOCTYPE html><html><head></head><body>' . $html . '</body></html>';
-
-        if (class_exists(\Dom\HTMLDocument::class, false)) {
-            return $this->parseHtml5($document);
+        $html = HTMLParserGuard::capAttributes($html);
+        if (class_exists(\Dom\HTMLDocument::class, false) && HTMLParserGuard::suitsHtml5($html)) {
+            return $this->parseHtml5('<!DOCTYPE html><html><head></head><body>' . $html . '</body></html>');
         }
 
-        // libxml2 rät die Kodierung; als ASCII mit Zeichenreferenzen gibt es nichts zu raten.
-        // PARSEHUGE hebt die Tiefengrenze 256 auf, hinter der libxml2 den Rest still verwirft;
-        // die Größe ist oben schon begrenzt.
-        $legacy = new DOMDocument;
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $legacy->loadHTML(mb_encode_numericentity($document, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8'), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_PARSEHUGE);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+        $html = HTMLParserGuard::openDocumentEnd($html . '</body></html>');
+        // Unterhalb von maxDepth zählt nur der Text; begrenzt wird deutlich tiefer.
+        $limit = max(self::LEGACY_DEPTH, $this->policy->maxDepth + 10);
+        $legacy = self::loadLegacy('<!DOCTYPE html><html><head></head><body>' . HTMLDepthLimiter::limit($html, $limit, $this->policy->dropped));
+        if ($legacy === null) {
+            throw new DocumentLimitExceededException('HTML ist zu tief verschachtelt und wird nicht gelesen.', DocumentLimitExceededException::KIND_DEPTH, $limit);
         }
         $body = $legacy->getElementsByTagName('body')->item(0);
 
@@ -136,12 +145,35 @@ final class HTMLSanitizer {
     }
 
     /**
+     * Liest mit libxml2; `null`, wenn es vor dem Ende aufgibt. PARSEHUGE hebt
+     * die Tiefengrenze von 256 an (bis 2.13 ganz auf, danach auf 2048), die
+     * Größe ist schon begrenzt. libxml2 rät die Kodierung; als ASCII mit
+     * Zeichenreferenzen gibt es nichts zu raten.
+     */
+    private static function loadLegacy(string $document): ?DOMDocument {
+        $legacy = new DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $legacy->loadHTML(mb_encode_numericentity($document, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8'), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_PARSEHUGE);
+
+            return HTMLParserGuard::aborted() ? null : $legacy;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    /**
      * Liest mit dem HTML5-Parser und überträgt den Baum in ein DOMDocument,
      * damit der Aufbau auf allen PHP-Versionen dieselben Knoten liest. Mit
      * kommen nur Text, Elemente und die Attribute, die die Policy prüft;
      * Elementnamen außerhalb von a-z0-9 trifft keine Regel, sie werden neutral.
-     * Gelesen wird über `nodeType` hinter `class_exists()`, weil die Analyse
-     * ab PHP 8.1 die Dom-Klassen nicht kennt.
+     * Unterhalb von `maxDepth` zählt nur noch der Text ({@see blocks()},
+     * {@see inlineNode()}); er kommt als ein Textknoten mit, denn jedes
+     * Einhängen prüft die Vorfahrenkette - ein voll kopierter Baum kostet
+     * quadratische Zeit in der Tiefe. Gelesen wird über `nodeType` hinter
+     * `class_exists()`, weil die Analyse ab PHP 8.1 die Dom-Klassen nicht kennt.
      */
     private function parseHtml5(string $document): ?DOMElement {
         if (!class_exists(\Dom\HTMLDocument::class, false)) {
@@ -161,15 +193,19 @@ final class HTMLSanitizer {
         }
         $attributes = array_unique($attributes);
 
-        $stack = [[$body, $root]];
+        $stack = [[$body, $root, 0]];
         while ($stack !== []) {
-            [$from, $to] = array_pop($stack);
+            [$from, $to, $depth] = array_pop($stack);
+            if ($depth > $this->policy->maxDepth) {
+                $to->appendChild($legacy->createTextNode($this->flatHtml5Text($from)));
+
+                continue;
+            }
             foreach ($from->childNodes as $child) {
                 if ($child->nodeType === XML_TEXT_NODE || $child->nodeType === XML_CDATA_SECTION_NODE) {
                     $to->appendChild($legacy->createTextNode((string) $child->textContent));
                 } elseif ($child->nodeType === XML_ELEMENT_NODE) {
-                    $name = strtolower((string) $child->localName);
-                    $element = $legacy->createElement(preg_match('/^[a-z][a-z0-9]*$/', $name) === 1 ? $name : 'x-unknown');
+                    $element = $legacy->createElement(self::html5ElementName($child));
                     foreach ($attributes as $attribute) {
                         $value = $child->getAttribute($attribute);
                         if ($value !== null) {
@@ -177,12 +213,44 @@ final class HTMLSanitizer {
                         }
                     }
                     $to->appendChild($element);
-                    $stack[] = [$child, $element];
+                    $stack[] = [$child, $element, $depth + 1];
                 }
             }
         }
 
         return $root;
+    }
+
+    /** Name eines Elements aus dem HTML5-Parser; außerhalb von a-z0-9 trifft ihn keine Regel. */
+    private static function html5ElementName(object $element): string {
+        $name = strtolower((string) ($element->localName ?? ''));
+
+        return preg_match('/^[a-z][a-z0-9]*$/', $name) === 1 ? $name : 'x-unknown';
+    }
+
+    /** Wie {@see flatText()}, für den Inhalt eines Elements aus dem HTML5-Parser. */
+    private function flatHtml5Text(object $element): string {
+        $text = '';
+        $stack = [$element];
+        while ($stack !== []) {
+            $current = array_pop($stack);
+            if (is_string($current)) {
+                $text .= $current;
+
+                continue;
+            }
+            $children = [];
+            foreach ($current->childNodes ?? [] as $child) {
+                if ($child->nodeType === XML_TEXT_NODE || $child->nodeType === XML_CDATA_SECTION_NODE) {
+                    $children[] = (string) $child->textContent;
+                } elseif ($child->nodeType === XML_ELEMENT_NODE && !in_array(self::html5ElementName($child), $this->policy->dropped, true)) {
+                    $children[] = $child;
+                }
+            }
+            array_push($stack, ...array_reverse($children));
+        }
+
+        return $text;
     }
 
     /**

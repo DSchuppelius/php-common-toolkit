@@ -12,7 +12,9 @@ declare(strict_types=1);
 
 namespace Tests\Helper\CSV;
 
+use CommonToolkit\Entities\CSV\DataLine;
 use CommonToolkit\Helper\Data\CSV\StringHelper;
+use CommonToolkit\Parsers\CSVDocumentParser;
 use RuntimeException;
 use Tests\Contracts\BaseTestCase;
 
@@ -86,6 +88,90 @@ class DecodeTest extends BaseTestCase {
         );
     }
 
+    /** Ein gequotetes Feld, das mit einem Anführungszeichen beginnt, darf das Trennzeichen enthalten. */
+    public function test_field_starting_with_escaped_quote_keeps_the_delimiter(): void {
+        foreach ([['";a', '1'], ['"";a', '1'], ['";', 'x'], ['1', '";a;"', '2'], ["\"\n;", '']] as $values) {
+            $this->assertSame($values, StringHelper::parseLineToValues(StringHelper::encodeLine($values, ';'), ';'));
+        }
+        // Geht die Zeile nach RFC 4180 nicht auf, bleibt die Lesart für gewrappte Exporte.
+        $this->assertSame(['"""', 'x', '1'], StringHelper::parseLineToFields('""";x;1', ';', '"'));
+        $this->assertSame(['"""', 'x', '""60,00""'], StringHelper::parseLineToFields('""";x;""60,00""', ';', '"'));
+    }
+
+    /** Was encodeLine() schreibt, liest parseLineToValues() mit $preferRfc4180 unverändert zurück. */
+    public function test_encoded_line_survives_the_round_trip(): void {
+        $this->assertSame(['"', '1'], StringHelper::parseLineToValues('"""";1', ';', '"', true));
+        $this->assertSame(['', '1'], StringHelper::parseLineToValues('"""";1', ';'));
+        $this->assertSame(['', '60,00'], StringHelper::parseLineToValues('"""";""60,00""', ';', '"', true));
+
+        mt_srand(4180);
+        $alphabet = ['"', '"', ';', 'a', ' ', "\n", ',', 'ä'];
+        for ($run = 0; $run < 5_000; $run++) {
+            $values = ['x'];
+            for ($count = mt_rand(1, 3); $count > 0; $count--) {
+                $value = '';
+                for ($i = mt_rand(0, 6); $i > 0; $i--) {
+                    $value .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+                }
+                $values[] = $value;
+            }
+            $line = StringHelper::encodeLine($values, ';');
+            $this->assertSame($values, StringHelper::parseLineToValues($line, ';', '"', true), $line);
+        }
+    }
+
+    /** Auf Wunsch ist ein Anführungszeichen mitten im ungequoteten Feld ein Zeichen. */
+    public function test_literal_quotes_in_unquoted_fields_are_optional(): void {
+        $line = '01.03.2025;Gasthaus "Zur Post" GmbH;3" Rohr;"a;""b""";-5,00';
+        $this->assertSame(
+            ['01.03.2025', 'Gasthaus "Zur Post" GmbH', '3" Rohr', 'a;"b"', '-5,00'],
+            StringHelper::parseLineToValues($line, ';', '"', false, true)
+        );
+        $this->assertSame('Gasthaus "Zur Post" GmbH', StringHelper::parseLineToFields($line, ';', '"', true)[1]);
+
+        // Vorgabe streng; Text hinter einem geschlossenen Feld bleibt auch tolerant ein Fehler.
+        foreach ([[$line, false], ['"Zur Post" GmbH;1', true], ['a;"offen', true]] as [$invalid, $literalQuotes]) {
+            try {
+                StringHelper::parseLineToFields($invalid, ';', '"', $literalQuotes);
+                $this->fail('Die Zeile muss abgelehnt werden: ' . $invalid);
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Ungültige CSV-Zeile', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_document_with_literal_quotes(): void {
+        $csv = "Datum;Name 27\";Betrag\n01.03.2025;Gasthaus \"Zur Post\" GmbH;-5,00\n02.03.2025;\"A;B\";1,00\n";
+
+        $document = CSVDocumentParser::fromStringWithLiteralQuotes($csv, ';');
+        $this->assertSame(['Datum', 'Name 27"', 'Betrag'], $document->getColumnNames());
+        $this->assertSame(
+            [['01.03.2025', 'Gasthaus "Zur Post" GmbH', '-5,00'], ['02.03.2025', 'A;B', '1,00']],
+            array_map(
+                static fn (DataLine $row): array => array_map(static fn ($field): string => $field->getValue(), $row->getFields()),
+                $document->getRows()
+            )
+        );
+
+        $this->expectException(RuntimeException::class);
+        CSVDocumentParser::fromString($csv, ';');
+    }
+
+    /** Leer ist eine Zeile nur ohne jeden Inhalt; ein unlesbarer Wert ist Inhalt. */
+    public function test_blank_row(): void {
+        foreach (['', ';;;', ' ; "" ;', "\u{00A0};\t;\u{200B}", '"";"  ";""""'] as $line) {
+            $fields = StringHelper::parseLineToFields($line, ';', '"');
+            $this->assertTrue(StringHelper::isBlankRow($fields), $line);
+            $this->assertTrue(StringHelper::isBlankRow(DataLine::fromString($line, ';')), $line);
+        }
+        $this->assertTrue(StringHelper::isBlankRow([null, '', "\u{FEFF}"]));
+
+        foreach (['0', ';;-', ';#WERT!;', "\xFF;", ';k.A.', ";\"\n.\";"] as $line) {
+            $this->assertFalse(StringHelper::isBlankRow(StringHelper::parseLineToFields($line, ';', '"')), bin2hex($line));
+        }
+        $this->assertFalse(StringHelper::isBlankRow([0, false, null]));
+    }
+
     public function test_text_after_closing_enclosure_is_still_rejected(): void {
         $this->expectException(RuntimeException::class);
         StringHelper::parseLineToValues('"ab"c;Z', ';');
@@ -138,7 +224,7 @@ class DecodeTest extends BaseTestCase {
     /** SumUp: umwickelte Zeile plus angehängtes Semikolon. */
     public function test_detect_delimiter_on_line_wrapped_export_with_trailing_delimiter(): void {
         $content = "\"Kundennummer,\"\"Datum\"\",\"\"UUID\"\",\"\"Einnahme\"\"\";\n"
-            . "\"MDC2,\"\"21.12.2024\"\",\"\"c832\"\",\"\"2000,00\"\"\";\n";
+            . "\"KENNUNG1,\"\"01.02.2024\"\",\"\"0000\"\",\"\"2000,00\"\"\";\n";
 
         $this->assertSame(',', StringHelper::detectDelimiter($content, StringHelper::DEFAULT_DELIMITERS, 10));
     }

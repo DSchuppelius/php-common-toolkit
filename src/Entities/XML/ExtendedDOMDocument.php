@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace CommonToolkit\Entities\XML;
 
 use CommonToolkit\Enums\CurrencyCode;
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
 use CommonToolkit\Helper\Data\XmlHelper;
 use DateTimeImmutable;
 use DOMDocument;
@@ -62,20 +63,18 @@ class ExtendedDOMDocument extends DOMDocument {
      * Initialisiert das Dokument aus einem XML-String.
      *
      * @param string $xmlContent Der XML-Inhalt
-     * @throws RuntimeException Bei ungültigem XML
+     * @throws MalformedDocumentException Bei ungültigem XML oder Entity-Deklarationen
      * @internal Wird vom ExtendedDOMDocumentParser aufgerufen
      */
     public function initializeFromString(string $xmlContent): void {
-        libxml_use_internal_errors(true);
-        libxml_clear_errors();
+        try {
+            XmlHelper::loadUntrusted($this, $xmlContent, 0, true);
+        } catch (MalformedDocumentException $e) {
+            self::logError($e->getMessage());
 
-        if (!$this->loadXML($xmlContent, LIBXML_NONET)) {
-            $errors = XmlHelper::getLibXmlErrors();
-            $errorMessage = "Ungültiges XML-Dokument: " . ($errors[0] ?? 'Unbekannter Fehler');
-            self::logErrorAndThrow(RuntimeException::class, $errorMessage);
+            throw $e;
         }
 
-        libxml_clear_errors();
         $this->initializeXPath();
     }
 

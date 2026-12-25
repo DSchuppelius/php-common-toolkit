@@ -22,6 +22,9 @@ use Throwable;
  * VCALENDAR itself (such as the iTIP METHOD).
  */
 final class Document {
+    /** Instances computed per series before the window is applied. */
+    private const MAX_INSTANCES = 100000;
+
     /**
      * @param list<Event> $events
      * @param list<Property> $calendarProperties properties of the VCALENDAR component itself
@@ -121,15 +124,18 @@ final class Document {
         }
         $masterEnd = $master->getEnd($zone);
         $length = $masterEnd !== null ? $masterEnd->getTimestamp() - $start->getTimestamp() : null;
-        $excluded = array_map(static fn (DateTimeImmutable $d): int => $d->getTimestamp(), $master->getExceptionDates($zone));
+        $excluded = [];
+        foreach ($master->getExceptionDates($zone) as $date) {
+            $excluded[$date->getTimestamp()] = true;
+        }
 
-        $starts = $rule === null ? [$start] : $rule->occurrences($start, $until, 100000);
+        $starts = $rule === null ? [$start] : self::instances($rule, $start, $length ?? 0, $overrides, $from, $until, $zone);
         foreach ($starts as $instance) {
             if (count($out) >= $max) {
                 break;
             }
             $key = $instance->getTimestamp();
-            if (in_array($key, $excluded, true)) {
+            if (isset($excluded[$key])) {
                 continue;
             }
             $event = $overrides[$key] ?? $master;
@@ -142,6 +148,36 @@ final class Document {
         }
 
         return $out;
+    }
+
+    /**
+     * Instances of the rule that can touch the window. Those long before it
+     * are not computed, except where an override moves one into the window.
+     *
+     * @param array<int, Event> $overrides Timestamp of the replaced instance -> override
+     * @return list<DateTimeImmutable>
+     */
+    private static function instances(RecurrenceRule $rule, DateTimeImmutable $start, int $length, array $overrides, DateTimeImmutable $from, DateTimeImmutable $until, DateTimeZone $zone): array {
+        $windowStart = $from->setTimestamp($from->getTimestamp() - max(0, $length));
+        $instances = [];
+        // With COUNT the rule is evaluated from DTSTART and yields those as well.
+        foreach ($rule->getCount() === null ? $overrides : [] as $timestamp => $event) {
+            $moved = $event->getStart($zone);
+            if ($timestamp < $windowStart->getTimestamp() && $moved !== null && self::overlaps($moved, $event->getEnd($zone), $from, $until)) {
+                $replaced = $start->setTimestamp($timestamp);
+                foreach ($rule->occurrences($start, $replaced, self::MAX_INSTANCES, $replaced) as $instance) {
+                    if ($instance->getTimestamp() === $timestamp) {
+                        $instances[$timestamp] = $instance;
+                    }
+                }
+            }
+        }
+        foreach ($rule->occurrences($start, $until, self::MAX_INSTANCES, $windowStart) as $instance) {
+            $instances[$instance->getTimestamp()] = $instance;
+        }
+        ksort($instances);
+
+        return array_values($instances);
     }
 
     private static function overlaps(DateTimeImmutable $start, ?DateTimeImmutable $end, DateTimeImmutable $from, DateTimeImmutable $until): bool {

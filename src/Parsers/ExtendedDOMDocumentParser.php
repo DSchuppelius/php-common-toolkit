@@ -14,6 +14,7 @@ namespace CommonToolkit\Parsers;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
 use CommonToolkit\Entities\XML\ExtendedDOMDocument;
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
 use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Helper\FileSystem\File;
 use DOMDocument;
@@ -128,32 +129,24 @@ class ExtendedDOMDocumentParser extends HelperAbstract {
      * @return array{valid: bool, errors: string[]}
      */
     public static function validateAgainstXsd(ExtendedDOMDocument $document, string $xsdFile): array {
-        $xsdPath = self::resolveFile($xsdFile);
-
-        libxml_use_internal_errors(true);
-        libxml_clear_errors();
-
-        $valid = $document->schemaValidate($xsdPath);
-        $errors = $valid ? [] : XmlHelper::getLibXmlErrors();
-
-        return ['valid' => $valid, 'errors' => $errors];
+        return XmlHelper::validateSchema($document, self::resolveFile($xsdFile));
     }
 
     /**
-     * Prüft ob ein XML-String wohlgeformt ist.
+     * Prüft ob ein XML-String wohlgeformt ist. Entity-Deklarationen gelten als
+     * Fehler ({@see XmlHelper::loadUntrusted()}).
      *
      * @param string $xml Der XML-Inhalt
      * @return array{valid: bool, errors: string[]}
      */
     public static function isWellFormed(string $xml): array {
-        libxml_use_internal_errors(true);
-        libxml_clear_errors();
+        try {
+            XmlHelper::loadUntrusted(new DOMDocument, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            return ['valid' => false, 'errors' => [$e->getMessage()]];
+        }
 
-        $doc = new DOMDocument;
-        $valid = $doc->loadXML($xml, LIBXML_NONET);
-        $errors = $valid ? [] : XmlHelper::getLibXmlErrors();
-
-        return ['valid' => $valid, 'errors' => $errors];
+        return ['valid' => true, 'errors' => []];
     }
 
     // =========================================================================

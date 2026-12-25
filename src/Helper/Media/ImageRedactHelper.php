@@ -30,6 +30,13 @@ use Throwable;
 class ImageRedactHelper {
     public const SUPPORTED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
+    /**
+     * Größtes Bild in Bildpunkten: Eine 108-Megapixel-Kamera passt darunter. GD belegt vier Byte je
+     * Punkt, beim Drehen doppelt und je nach Bibliothek außerhalb von `memory_limit`; eine PNG-Datei
+     * von 50 KB kann 400 Megapixel enthalten.
+     */
+    public const DEFAULT_MAX_PIXELS = 120_000_000;
+
     public static function supports(?string $mime): bool {
         return in_array(strtolower(trim((string) $mime)), self::SUPPORTED_MIME_TYPES, true);
     }
@@ -38,12 +45,19 @@ class ImageRedactHelper {
      * @param array<mixed> $rects Relative Rechtecke `['x' => …, 'y' => …, 'w' => …, 'h' => …]`; was über das Bild
      *                            hinausragt, wird abgeschnitten, Einträge ohne vier Zahlen entfallen.
      * @param int $jpegQuality Qualität der neuen JPEG-Kodierung (0 bis 100).
-     * @return string|null Das neu kodierte Bild; null, wenn GD fehlt, das Format nicht unterstützt ist oder sich das Bild nicht lesen oder schreiben ließ.
+     * @param int|null $maxPixels Größtes angenommenes Bild in Bildpunkten, geprüft vor dem Dekodieren; null = unbegrenzt.
+     * @return string|null Das neu kodierte Bild; null, wenn GD fehlt, das Format nicht unterstützt ist, das Bild zu groß ist oder es sich nicht lesen oder schreiben ließ.
      */
-    public static function redact(string $bytes, string $mime, array $rects, int $jpegQuality = 92): ?string {
+    public static function redact(string $bytes, string $mime, array $rects, int $jpegQuality = 92, ?int $maxPixels = self::DEFAULT_MAX_PIXELS): ?string {
         $mime = strtolower(trim($mime));
         if (!self::supports($mime) || $bytes === '' || !function_exists('imagecreatefromstring')) {
             return null;
+        }
+        if ($maxPixels !== null) {
+            $size = @getimagesizefromstring($bytes);
+            if ($size === false || $size[0] < 1 || $size[1] < 1 || $maxPixels < $size[0] * $size[1]) {
+                return null;
+            }
         }
         $image = @imagecreatefromstring($bytes);
         if (!$image instanceof GdImage) {
@@ -100,8 +114,9 @@ class ImageRedactHelper {
 
     /**
      * EXIF-Drehung anwenden, damit die Koordinaten zum gezeigten Bild passen.
-     * Ohne ext-exif oder EXIF bleibt das Bild, wie es ist; null nur, wenn die
-     * Datei zum Lesen der EXIF-Daten nicht angelegt werden konnte.
+     * Ohne ext-exif oder EXIF bleibt das Bild, wie es ist; null, wenn die Datei
+     * zum Lesen der EXIF-Daten nicht angelegt werden konnte oder das Drehen
+     * scheiterte - sonst träfe die Schwärzung die falsche Stelle.
      */
     private static function orient(GdImage $image, string $bytes): ?GdImage {
         if (!function_exists('exif_read_data')) {
@@ -116,10 +131,11 @@ class ImageRedactHelper {
         if (in_array($orientation, [2, 4, 5, 7], true)) {
             imageflip($image, IMG_FLIP_HORIZONTAL);
         }
+        // Gegen den Uhrzeigersinn; 5 und 7 sind oben schon gespiegelt.
         $angle = match ($orientation) {
             3, 4 => 180,
-            5, 6 => -90,
-            7, 8 => 90,
+            6, 7 => -90,
+            5, 8 => 90,
             default => 0,
         };
         if ($angle === 0) {
@@ -127,6 +143,6 @@ class ImageRedactHelper {
         }
         $rotated = imagerotate($image, $angle, 0);
 
-        return $rotated instanceof GdImage ? $rotated : $image;
+        return $rotated instanceof GdImage ? $rotated : null;
     }
 }

@@ -24,7 +24,7 @@ class StructureTest extends BaseTestCase {
             ['row' => ['37040044', '0532013000'],                           'pattern' => 'Bk',    'expected' => true],
             ['row' => ['DE89370400440532013000', 'COBADEFFXXX'],            'pattern' => 'ic',    'expected' => true],
             ['row' => ['DEXX30020900123XXXX456'],                           'pattern' => 'I',     'expected' => true],
-            ['row' => ['KDC2ASKF', 'irgendwas !%&', '01.02.2024'],          'pattern' => 'u_d',   'expected' => true],
+            ['row' => ['KENNUNG1', 'irgendwas !%&', '01.02.2024'],          'pattern' => 'u_d',   'expected' => true],
             // Optionales Datum: leer erlaubt, gefüllt muss gültig sein
             ['row' => ['', '1.234,56'],                                     'pattern' => 'Db',    'expected' => true],
             ['row' => ['01.02.2024', '1.234,56'],                           'pattern' => 'Db',    'expected' => true],

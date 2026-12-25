@@ -14,6 +14,7 @@ use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Helper\FileSystem\FileTypes\ZipFile;
 use CommonToolkit\Helper\FileSystem\Folder;
 use ERRORToolkit\LoggerRegistry;
+use InvalidArgumentException;
 use Psr\Log\{AbstractLogger, LogLevel};
 use Stringable;
 use Tests\Contracts\BaseTestCase;
@@ -86,6 +87,36 @@ class ZipFileEntryNamesTest extends BaseTestCase {
 
         $this->assertStringContainsString('Eintrag 2', $message);
         $this->assertStringContainsString($archive, $message);
+    }
+
+    public function test_extract_reports_unwritable_entries_by_number(): void {
+        $archive = $this->tempDir . DIRECTORY_SEPARATOR . 'konflikt.zip';
+        foreach ([
+            [self::SECRET => 'a', self::SECRET . '/b.txt' => 'b'],
+            [self::SECRET . '/b.txt' => 'b', self::SECRET => 'a'],
+        ] as $entries) {
+            file_put_contents($archive, $this->rawArchive($entries));
+            $target = $this->tempDir . DIRECTORY_SEPARATOR . uniqid('ziel');
+            $message = $this->failureMessage(static fn () => ZipFile::extract($archive, $target, false), InvalidArgumentException::class);
+            $this->assertStringContainsString('Eintrag 2', $message);
+        }
+
+        // Ein Name, den kein Dateisystem annimmt, liegt nicht am Aufbau des Archivs.
+        file_put_contents($archive, $this->rawArchive([self::SECRET . str_repeat('x', 300) => 'a']));
+        $message = $this->failureMessage(fn () => ZipFile::extract($archive, $this->tempDir . DIRECTORY_SEPARATOR . 'ziel', false));
+        $this->assertStringContainsString('Fehler beim Schreiben von Eintrag 1', $message);
+    }
+
+    public function test_extract_logs_no_entry_names(): void {
+        $archive = $this->tempDir . DIRECTORY_SEPARATOR . 'gut.zip';
+        file_put_contents($archive, $this->rawArchive([self::SECRET . '/' => '', self::SECRET . '/' . self::SECRET . '.eml' => 'b']));
+
+        $records = $this->captureLog(fn () => ZipFile::extract($archive, $this->tempDir . DIRECTORY_SEPARATOR . 'ziel', false));
+
+        $this->assertNotSame([], $records);
+        foreach ($records as $record) {
+            $this->assertStringNotContainsString(self::SECRET, $record);
+        }
     }
 
     public function test_extract_reports_compression_ratio_by_number(): void {

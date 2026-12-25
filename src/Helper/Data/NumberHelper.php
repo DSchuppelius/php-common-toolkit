@@ -353,6 +353,11 @@ class NumberHelper {
      * Beispiele: "1.234,56" -> "1234.56", "" -> null, "abc" -> null,
      * "n/a" -> null, "0" -> "0" (echte Null), null -> null.
      *
+     * Ein Strich statt der Nachkommastellen heißt glatt: "5,-", "5,--" und
+     * "5.-" -> "5.00"; "5,00-" bleibt ein nachgestelltes Minus. Vorn und
+     * hinten gelten auch die typografischen Minuszeichen U+2212 und U+2013.
+     * Währungscode und CR/DR liest {@see normalizeAmountStringOrNull()}.
+     *
      * @param string|null $value Der zu normalisierende Wert; null (Feld fehlt) bleibt null.
      * @param CountryCode|null $country Optionales Land für länder-spezifische Erkennung.
      * @return numeric-string|null Kanonischer Punkt-Dezimal-String oder null.
@@ -372,6 +377,17 @@ class NumberHelper {
         $value = trim(str_replace(['€', '£', '$'], '', $value));
         if ($value === '') {
             return null;
+        }
+
+        $value = preg_replace('/^[\x{2212}\x{2013}]|(?<=[\d\s])[\x{2212}\x{2013}]$/u', '-', $value) ?? $value;
+
+        // Strich statt Nachkommastellen („5,-", „1.250,--", „5.–"): vor S/H und dem
+        // nachgestellten Minus, sonst dreht der Strich das Vorzeichen.
+        if (preg_match('/^(.*\d)[.,][-\x{2212}\x{2013}\x{2014}]{1,2}(\)?|\s*[SsHh])$/u', $value, $m) === 1) {
+            if (preg_match('/^\D*(?:\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*)$/u', str_replace([' ', "\u{00A0}", "\u{202F}", "'", "\u{2019}"], '', $m[1])) !== 1) {
+                return null;
+            }
+            $value = str_replace(['.', ','], '', $m[1]) . ',00' . $m[2];
         }
 
         // Exponentialschreibweise („1e3", „-2.5E-3", Excel-DE „1,23E+11"): Mantisse
@@ -434,6 +450,60 @@ class NumberHelper {
         // und bleibt damit unverändert in seinem Verhalten. Ein verbliebenes „e"
         // („(1e3)") ist nicht kanonisch — bcmath wiese es mit ValueError ab.
         return is_numeric($normalized) && stripos($normalized, 'e') === false ? $normalized : null;
+    }
+
+    /**
+     * Wie {@see normalizeDecimalStringOrNull()}, liest aber zusätzlich am Rand
+     * einen ISO-Währungscode ("EUR 12,50", "12,50 USD") und die Kennzeichen
+     * CR (Haben) und DR (Soll, negativ).
+     *
+     * Eine eigene Methode, weil der Code Teil der Angabe ist: Wer nur die Zahl
+     * nimmt, hält "15 USD" für 15 Euro. $currency nennt ihn; ohne Code bleibt er
+     * null (Währungssymbole meldet er nicht). Großschreibung und ein
+     * bekannter Code sind Pflicht, jedes andere Wort macht den Wert undeutbar -
+     * ebenso zwei Währungen, zwei Kennzeichen, ein Minus bei "CR" oder ein
+     * Text über 128 Byte.
+     *
+     * @param string|null $value Der zu normalisierende Wert; null (Feld fehlt) bleibt null.
+     * @param CountryCode|null $country Optionales Land für länder-spezifische Erkennung.
+     * @param CurrencyCode|null $currency Ausgabe: die am Betrag genannte Währung.
+     * @return numeric-string|null Kanonischer Punkt-Dezimal-String oder null.
+     */
+    public static function normalizeAmountStringOrNull(?string $value, ?CountryCode $country = null, ?CurrencyCode &$currency = null): ?string {
+        $currency = null;
+        if ($value === null || strlen($value) > 128) {
+            return null;
+        }
+
+        $text = trim(str_replace(["\u{00A0}", "\u{202F}"], ' ', $value));
+        $code = null;
+        $mark = null;
+        while (true) {
+            if (preg_match('/^([+\-\x{2212}\x{2013}]?)\s*([A-Za-z]{2,3})(?![A-Za-z])\.?\s*(.+)$/us', $text, $m) === 1) {
+                [$word, $text] = [$m[2], $m[1] . $m[3]];
+            } elseif (preg_match('/^(.+?)\s*(?<![A-Za-z])([A-Za-z]{2,3})\.?$/us', $text, $m) === 1) {
+                [$word, $text] = [$m[2], $m[1]];
+            } else {
+                break;
+            }
+
+            if ($mark === null && in_array(strtoupper($word), ['CR', 'DR'], true)) {
+                $mark = strtoupper($word);
+            } elseif (($found = CurrencyCode::tryFrom($word)) !== null && ($code === null || $code === $found)) {
+                $code = $found;
+            } else {
+                return null;
+            }
+        }
+
+        $amount = self::normalizeDecimalStringOrNull($text, $country);
+        if ($amount === null || ($mark === 'CR' && str_starts_with($amount, '-'))) {
+            return null;
+        }
+        $currency = $code;
+        $negated = $mark === 'DR' && !str_starts_with($amount, '-') && preg_match('/[1-9]/', $amount) === 1 ? '-' . $amount : $amount;
+
+        return is_numeric($negated) ? $negated : null;
     }
 
     /**

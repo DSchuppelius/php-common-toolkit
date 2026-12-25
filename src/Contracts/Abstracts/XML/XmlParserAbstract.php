@@ -14,6 +14,8 @@ namespace CommonToolkit\Contracts\Abstracts\XML;
 
 use CommonToolkit\Entities\XML\{Document as XmlDocument, Element as XmlElement};
 use CommonToolkit\Enums\CurrencyCode;
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
+use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Parsers\XmlDocumentParser;
 use DateTimeImmutable;
 use DOMDocument;
@@ -56,7 +58,7 @@ abstract class XmlParserAbstract {
      * Erstellt einen neuen Parser aus XML-Inhalt.
      *
      * @param string $xmlContent Der XML-Inhalt
-     * @throws RuntimeException Bei ungültigem XML
+     * @throws MalformedDocumentException Bei ungültigem XML oder Entity-Deklarationen
      */
     public function __construct(string $xmlContent) {
         $this->initializeDom($xmlContent);
@@ -66,20 +68,17 @@ abstract class XmlParserAbstract {
      * Initialisiert DOM und XPath aus XML-Inhalt.
      *
      * @param string $xmlContent Der XML-Inhalt
-     * @throws RuntimeException Bei ungültigem XML
+     * @throws MalformedDocumentException Bei ungültigem XML oder Entity-Deklarationen
      */
     protected function initializeDom(string $xmlContent): void {
         $this->dom = new DOMDocument;
-        libxml_use_internal_errors(true);
+        try {
+            XmlHelper::loadUntrusted($this->dom, $xmlContent, 0, true);
+        } catch (MalformedDocumentException $e) {
+            self::logError($e->getMessage());
 
-        if (!$this->dom->loadXML($xmlContent, LIBXML_NONET)) {
-            $errors = libxml_get_errors();
-            libxml_clear_errors();
-            $errorMessage = "Ungültiges XML-Dokument: " . ($errors[0]->message ?? 'Unbekannter Fehler');
-            self::logErrorAndThrow(RuntimeException::class, $errorMessage);
+            throw $e;
         }
-
-        libxml_clear_errors();
 
         $this->xpath = new DOMXPath($this->dom);
         $this->namespace = $this->detectNamespace();

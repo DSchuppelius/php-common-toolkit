@@ -947,6 +947,43 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.26.0 — Lesen in linearer Zeit, eine Ladestelle für fremdes XML
+
+- Neu: `XmlHelper::loadUntrusted()` lädt fremdes XML in ein vorhandenes `DOMDocument`, weist Entity-Deklarationen und
+  ohne `$allowDoctype` jede DOCTYPE ab und meldet Fehler mit Zeile; dazu `declaresEntities()`, `hasDoctype()` und
+  `validateSchema()`. Alle XML-Leser des Toolkits gehen darüber. Eine DOCTYPE ohne Entities (RSS 0.91, Property-Listen,
+  BMEcat) bleibt dort lesbar, und der libxml-Fehlermodus des Aufrufers bleibt stehen.
+- `XLSXDocumentParser` liest Blätter mit `XMLReader` (**neu benötigt: `ext-xmlreader`**). DOCTYPE, Spalten hinter XFD
+  und mehr als fünf Millionen aufgefüllte leere Zellen je Blatt lehnen ab; ein beschädigtes Blatt ist ein Fehler statt
+  eines leeren Blatts.
+- `StringHelper::splitTextToArray()`, der CSV-Zerleger und `HTMLSanitizer` rechnen linear. Unter PHP 8.4+ liest der
+  Sanitizer extrem verschachteltes HTML mit libxml2; ein Tag endet nach 200 Attributen.
+- `HTMLSanitizer` und `HTMLDocumentParser` verlieren keinen Inhalt mehr hinter tiefer Verschachtelung, bei der libxml2 je
+  nach Fassung ab 256 oder 2048 Ebenen still aufhört zu lesen. Gibt es trotzdem auf, kommt eine
+  `DocumentLimitExceededException` (`depth`) statt eines Teilergebnisses. Beide lesen auch, was hinter `</body>` oder
+  `</html>` steht, etwa einen angehängten Hinweis.
+- **Verhaltensänderung CSV:** Eine nach RFC 4180 gültige Zeile wird auch so gelesen (`""";a"` ist `";a`), erst danach
+  greift die Toleranz für mehrfach umwickelte Felder. Meldungen nennen Zeile, Lage und Länge statt des Inhalts. Neu:
+  `CSVDocumentParser::fromStringWithLiteralQuotes()` und `$literalQuotes` an `parseLineToFields()`/`parseLineToValues()`
+  nehmen ein Anführungszeichen mitten im Feld als Zeichen; `isBlankRow()` erkennt eine Zeile ohne Inhalt.
+- **Verhaltensänderung Beträge:** „5,-“ und „5,--“ sind 5,00, U+2212 und U+2013 am Rand ein Minus. Neu:
+  `NumberHelper::normalizeAmountStringOrNull()` liest dazu Währungscode und CR/DR und liefert `null`, wenn etwas übrig
+  bleibt.
+- `ZipFile::extract()`: `./` und `dir\` sind Verzeichnisse, unter Windows reservierte Namen bekommen ein `_`,
+  `skipEntry` bekommt den entstehenden Pfad, `maxEntries` begrenzt auch die angelegten Verzeichnisse (Zehnfaches), und
+  Schreibfehler nennen nur die Nummer des Eintrags.
+- `HTMLSanitizer::allowsHref()` verbietet Webadressen mit Benutzerangabe (`https://bank.example@boese.example`) und
+  unsichtbare Zeichen jenseits von ASCII.
+- `AuthenticationResultsParser::selectTrusted()` vergleicht die authserv-id der Kopfzeile bytegenau; Unicode-Varianten
+  der eigenen ID gelten als fremd.
+- `ImageRedactHelper` dreht die EXIF-Ausrichtungen 5 und 7 richtig; die Schwärzung traf dort die falsche Stelle.
+  `$maxPixels` (Voreinstellung 120 Megapixel) greift vor dem Dekodieren.
+- iCalendar: Serien ohne COUNT erscheinen auch mehr als 10.000 Tage nach DTSTART, ein doppelt genannter Tag ergibt einen
+  Termin. `ICalendarParser` nimmt `$maxBytes`, `RecurrenceRule::occurrences()` `$windowStart`.
+- `CurrencyCode` kennt SLE, STN, VES, XCG und ZWG. `StringHelper::stripInvalidXmlChars()` entfernt auch U+FFFE, U+FFFF
+  und einzelne Surrogate.
+- PHP 8.2 bis 8.6 (bisher 8.1 bis 8.5; 8.1 prüfte die CI schon länger nicht mehr).
+
 ### 2.25.1 — Archivname nicht in der Fehlerzeile
 
 - Scheitert ein Archiv an seinem Inhalt (beschädigt, Zip-Slip, unlesbarer Eintrag), nennt die Fehlerzeile von

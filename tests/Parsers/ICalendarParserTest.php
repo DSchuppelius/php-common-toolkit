@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Parsers;
 
 use CommonToolkit\Entities\ICalendar\{Document, Occurrence, RecurrenceRule};
+use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Parsers\ICalendarParser;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -112,6 +113,72 @@ class ICalendarParserTest extends BaseTestCase {
         $this->assertSame(['2026-01-30', '2026-03-30', '2026-04-30'], $fmt(RecurrenceRule::fromString('FREQ=MONTHLY;BYMONTHDAY=30;UNTIL=20260501T000000Z')->occurrences($start, $end)));
         $this->assertSame(['2026-01-30', '2026-05-10'], $fmt(RecurrenceRule::fromString('FREQ=YEARLY;BYMONTH=5;BYDAY=2SU')->occurrences($start, $end)));
         $this->assertSame(['2026-01-30', '2026-02-02', '2026-02-04'], $fmt(RecurrenceRule::fromString('FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3')->occurrences($start, $end)));
+    }
+
+    /** @return list<string> */
+    private function expand(string $events, string $from, string $until): array {
+        $group = ICalendarParser::fromString($this->ics($events))->getSeries()[0];
+
+        return $this->starts(Document::expand($group, new DateTimeImmutable($from, $this->berlin), new DateTimeImmutable($until, $this->berlin), $this->berlin));
+    }
+
+    /** Eine tägliche Serie endete früher 10.000 Tage nach DTSTART. */
+    public function test_old_series_reach_any_window(): void {
+        $daily = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:19810101T090000\r\n";
+
+        $this->assertSame(['2026-12-21 09:00', '2026-12-22 09:00'], $this->expand($daily . "RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n", '2026-12-21', '2026-12-23'));
+        // Jeder dritte Tag bleibt im Takt von DTSTART, UNTIL gilt weiter.
+        $expected = [];
+        for ($day = new DateTimeImmutable('1981-01-01 09:00', $this->berlin); $day < new DateTimeImmutable('2026-12-15', $this->berlin); $day = $day->modify('+3 days')) {
+            if ($day >= new DateTimeImmutable('2026-12-01', $this->berlin)) {
+                $expected[] = $day->format('Y-m-d H:i');
+            }
+        }
+        $this->assertSame($expected, $this->expand($daily . "RRULE:FREQ=DAILY;INTERVAL=3;UNTIL=20261214T225959Z\r\nEND:VEVENT\r\n", '2026-12-01', '2026-12-31'));
+        $this->assertSame(['2026-12-21 09:00'], $this->expand($daily . "RRULE:FREQ=DAILY;BYMONTH=12;BYDAY=MO\r\nEND:VEVENT\r\n", '2026-12-15', '2026-12-28'));
+    }
+
+    public function test_long_events_and_moved_instances_reach_into_the_window(): void {
+        // Zehn Tage lang: Der Termin vom 28.11. ragt in das Fenster.
+        $long = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:19901128T090000\r\nDTEND;TZID=Europe/Berlin:19901208T090000\r\nRRULE:FREQ=YEARLY\r\nEND:VEVENT\r\n";
+        $this->assertSame(['2026-11-28 09:00'], $this->expand($long, '2026-12-05', '2026-12-07'));
+
+        $series = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:19990104T090000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n";
+        $override = "BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;TZID=Europe/Berlin:%s\r\nDTSTART;TZID=Europe/Berlin:20261223T100000\r\nEND:VEVENT\r\n";
+        // Aus dem Jahr 2010 in das Fenster verschoben; der Dienstag gehört nicht zur Serie.
+        $this->assertSame(['2026-12-23 10:00', '2026-12-21 09:00'], $this->expand($series . sprintf($override, '20100104T090000'), '2026-12-20', '2026-12-27'));
+        $this->assertSame(['2026-12-21 09:00'], $this->expand($series . sprintf($override, '20100105T090000'), '2026-12-20', '2026-12-27'));
+    }
+
+    public function test_a_day_named_twice_is_one_occurrence(): void {
+        $event = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20261204T090000\r\nRRULE:FREQ=MONTHLY;BYDAY=FR,-1FR;COUNT=5\r\nEND:VEVENT\r\n";
+
+        $this->assertSame(['2026-12-04 09:00', '2026-12-11 09:00', '2026-12-18 09:00', '2026-12-25 09:00', '2027-01-01 09:00'], $this->expand($event, '2026-12-01', '2027-02-01'));
+    }
+
+    public function test_many_exceptions_and_values_cost_linear_time(): void {
+        $event = static function (int $n): string {
+            $dates = array_map(static fn (int $i): string => gmdate('Ymd\THis\Z', 946_720_800 + $i * 3600), range(0, $n - 1));
+
+            return "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nEXDATE:" . implode(',', $dates) . "\r\nRRULE:FREQ=DAILY;COUNT=9000\r\nEND:VEVENT\r\n";
+        };
+        $values = static fn (int $n): string => "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20000101T100000Z\r\nRRULE:FREQ=MONTHLY;INTERVAL=99999999999999999999;BYDAY=99MO;BYSETPOS=" . implode(',', range(1, $n)) . "\r\nEND:VEVENT\r\n";
+        $expand = fn (string $input): array => $this->expand($input, '2022-01-01', '2022-02-01');
+
+        $this->assertCount(31, self::assertLinearTime(100_000, $event, $expand));
+        $this->assertSame([], self::assertLinearTime(100_000, $values, $expand));
+    }
+
+    public function test_size_limit(): void {
+        $ics = $this->ics("BEGIN:VEVENT\r\nUID:a\r\nEND:VEVENT\r\n");
+
+        $this->assertCount(1, ICalendarParser::fromString($ics, strlen($ics))->getEvents());
+        try {
+            ICalendarParser::fromString($ics, strlen($ics) - 1);
+            $this->fail('DocumentLimitExceededException erwartet.');
+        } catch (DocumentLimitExceededException $e) {
+            $this->assertSame(DocumentLimitExceededException::KIND_BYTES, $e->getKind());
+        }
     }
 
     public function test_reads_itip_method_and_sequence(): void {

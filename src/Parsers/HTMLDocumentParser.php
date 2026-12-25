@@ -13,6 +13,8 @@ declare(strict_types=1);
 namespace CommonToolkit\Parsers;
 
 use CommonToolkit\Entities\HTML\{Document, Element};
+use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
+use CommonToolkit\Helper\Data\HTML\{HTMLDepthLimiter, HTMLParserGuard};
 use CommonToolkit\Helper\FileSystem\File;
 use DOMDocument;
 use DOMElement;
@@ -37,6 +39,9 @@ use DOMXPath;
  * ```
  */
 class HTMLDocumentParser {
+    /** So tief bleibt die Schachtelung stehen, wenn libxml2 an ihr scheitert. */
+    private const MAX_DEPTH = 200;
+
     /**
      * Parst einen HTML-String zu einem Document-Objekt.
      */
@@ -211,41 +216,47 @@ class HTMLDocumentParser {
      * Prüft, ob der HTML-String valide ist.
      */
     public static function isValid(string $html): bool {
-        libxml_use_internal_errors(true);
-        $dom = new DOMDocument;
-        $dom->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR);
-        $errors = libxml_get_errors();
-        libxml_clear_errors();
-        libxml_use_internal_errors(false);
-
         // Ignoriere Warnungen, nur echte Fehler zählen
-        foreach ($errors as $error) {
-            if ($error->level === LIBXML_ERR_FATAL) {
-                return false;
-            }
-        }
+        return self::load(new DOMDocument, $html);
+    }
 
-        return true;
+    /** Lädt ohne Ausgabe von Fehlern; `false`, wenn libxml2 vor dem Ende aufgibt und im Baum ein Teil fehlt. */
+    private static function load(DOMDocument $dom, string $html): bool {
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $dom->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOWARNING);
+
+            return !HTMLParserGuard::aborted();
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
     }
 
     /**
      * Erstellt ein DOMDocument aus HTML-String.
+     *
+     * Bei Tiefe 256 hört libxml2 auf zu lesen. Der Text wird dann mit weniger
+     * Schachtelung gelesen, Links behalten ihren Text; die Grenze selbst
+     * bleibt, weil Tiefe beim Umbau in Elemente quadratisch kostet.
+     *
+     * @throws DocumentLimitExceededException (`depth`) statt eines Teilergebnisses.
      */
     private static function createDOMDocument(string $html): DOMDocument {
-        libxml_use_internal_errors(true);
-
         $dom = new DOMDocument('1.0', 'UTF-8');
         $dom->preserveWhiteSpace = false;
+
+        $html = HTMLParserGuard::openDocumentEnd($html);
 
         // HTML5-kompatibles Laden mit UTF-8 Unterstützung
         // Füge Meta-Charset hinzu, falls nicht vorhanden, um UTF-8 korrekt zu handhaben
         if (stripos($html, '<meta') === false || stripos($html, 'charset') === false) {
             $html = '<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">' . $html;
         }
-        $dom->loadHTML($html, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NOERROR | LIBXML_NOWARNING);
-
-        libxml_clear_errors();
-        libxml_use_internal_errors(false);
+        if (!self::load($dom, $html) && !self::load($dom, HTMLDepthLimiter::limit($html, self::MAX_DEPTH, ['a']))) {
+            throw new DocumentLimitExceededException('HTML ist zu tief verschachtelt und wird nicht gelesen.', DocumentLimitExceededException::KIND_DEPTH, self::MAX_DEPTH);
+        }
 
         return $dom;
     }

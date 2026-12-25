@@ -80,6 +80,41 @@ class CSVDocumentParser extends HelperAbstract {
         ?string $encoding = null,
         bool $strict = true
     ): Document {
+        return self::parseString($csv, $delimiter, $enclosure, $hasHeader, $encoding, $strict, false);
+    }
+
+    /**
+     * Wie {@see self::fromString()}, liest aber ein Enclosure mitten in einem ungequoteten Feld als
+     * Zeichen (`Gasthaus "Zur Post" GmbH`, `3" Rohr`) statt die Datei abzulehnen - für Exporte ohne
+     * Feldbegrenzer. Am Feldanfang öffnet das Enclosure weiter ein gequotetes Feld. Eine eigene
+     * Methode, weil Unterklassen die Signatur von fromString() festlegen.
+     *
+     * @param string $csv Die CSV-Zeichenkette
+     * @param string $delimiter CSV-Trennzeichen
+     * @param string $enclosure CSV-Textbegrenzer
+     * @param bool $hasHeader Ob ein Header vorhanden ist
+     * @param string|null $encoding Das Quell-Encoding. Wenn null, wird UTF-8 angenommen.
+     * @param bool $strict Umgang mit abweichender Feldzahl wie in {@see self::fromString()}
+     * @return Document Das geparste CSV-Dokument
+     * @throws RuntimeException Bei Parsing-Fehlern
+     */
+    public static function fromStringWithLiteralQuotes(
+        string $csv,
+        string $delimiter = LineInterface::DEFAULT_DELIMITER,
+        string $enclosure = FieldInterface::DEFAULT_ENCLOSURE,
+        bool $hasHeader = true,
+        ?string $encoding = null,
+        bool $strict = true
+    ): Document {
+        return self::parseString($csv, $delimiter, $enclosure, $hasHeader, $encoding, $strict, true);
+    }
+
+    /**
+     * Gemeinsamer Kern von {@see self::fromString()} und {@see self::fromStringWithLiteralQuotes()}.
+     *
+     * @throws RuntimeException Bei Parsing-Fehlern
+     */
+    private static function parseString(string $csv, string $delimiter, string $enclosure, bool $hasHeader, ?string $encoding, bool $strict, bool $literalQuotes): Document {
         $csv = trim($csv);
         if ($csv === '') {
             static::logErrorAndThrow(RuntimeException::class, 'Leere CSV-Zeichenkette');
@@ -105,7 +140,7 @@ class CSVDocumentParser extends HelperAbstract {
             if ($hasHeader) {
                 $headerLine = array_shift($lines);
                 $lineNumber++;
-                $header = self::parseHeaderLine($headerLine, $delimiter, $enclosure, $lineNumber);
+                $header = self::parseHeaderLine($headerLine, $delimiter, $enclosure, $lineNumber, $literalQuotes);
                 $builder->setHeader($header);
                 $expectedFields = $header->countFields();
             }
@@ -115,7 +150,7 @@ class CSVDocumentParser extends HelperAbstract {
                 if (trim($line) === '') {
                     continue;
                 }
-                $row = self::parseDataLine($line, $delimiter, $enclosure, $lineNumber);
+                $row = self::parseDataLine($line, $delimiter, $enclosure, $lineNumber, $literalQuotes);
                 $expectedFields ??= $row->countFields();
                 $builder->addRow(self::alignRow($row, $expectedFields, $lineNumber, $strict, $deviations));
             }
@@ -573,14 +608,18 @@ class CSVDocumentParser extends HelperAbstract {
      * @param string $delimiter Delimiter
      * @param string $enclosure Enclosure
      * @param int $lineNumber Zeilennummer für Fehlermeldungen
+     * @param bool $literalQuotes Enclosure mitten im ungequoteten Feld ist ein Zeichen
      * @throws RuntimeException Bei Parsing-Fehlern
      */
-    private static function parseHeaderLine(string $line, string $delimiter, string $enclosure, int $lineNumber): HeaderLine {
+    private static function parseHeaderLine(string $line, string $delimiter, string $enclosure, int $lineNumber, bool $literalQuotes = false): HeaderLine {
         try {
+            if ($literalQuotes) {
+                return new HeaderLine(StringHelper::parseLineToFields($line, $delimiter, $enclosure, true), $delimiter, $enclosure);
+            }
+
             return HeaderLine::fromString($line, $delimiter, $enclosure);
         } catch (Throwable $e) {
-            $preview = self::getLinePreview($line);
-            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Header-Zeile $lineNumber: $preview - " . $e->getMessage());
+            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Header-Zeile $lineNumber: " . $e->getMessage());
         }
     }
 
@@ -591,14 +630,18 @@ class CSVDocumentParser extends HelperAbstract {
      * @param string $delimiter Delimiter
      * @param string $enclosure Enclosure
      * @param int $lineNumber Zeilennummer für Fehlermeldungen
+     * @param bool $literalQuotes Enclosure mitten im ungequoteten Feld ist ein Zeichen
      * @throws RuntimeException Bei Parsing-Fehlern
      */
-    private static function parseDataLine(string $line, string $delimiter, string $enclosure, int $lineNumber): DataLine {
+    private static function parseDataLine(string $line, string $delimiter, string $enclosure, int $lineNumber, bool $literalQuotes = false): DataLine {
         try {
+            if ($literalQuotes) {
+                return new DataLine(StringHelper::parseLineToFields($line, $delimiter, $enclosure, true), $delimiter, $enclosure);
+            }
+
             return DataLine::fromString($line, $delimiter, $enclosure);
         } catch (Throwable $e) {
-            $preview = self::getLinePreview($line);
-            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Zeile $lineNumber: $preview - " . $e->getMessage());
+            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Zeile $lineNumber: " . $e->getMessage());
         }
     }
 
@@ -665,23 +708,5 @@ class CSVDocumentParser extends HelperAbstract {
         }
 
         return $result;
-    }
-
-    /**
-     * Erzeugt eine gekürzte Vorschau einer CSV-Zeile für Fehlermeldungen.
-     *
-     * @param string $line Die Zeile
-     * @param int $maxLength Maximale Länge der Vorschau (Standard: 100)
-     * @return string Die gekürzte Vorschau
-     */
-    private static function getLinePreview(string $line, int $maxLength = 100): string {
-        // Steuerzeichen und Zeilenumbrüche sichtbar machen
-        $preview = preg_replace('/[\x00-\x1F]/', '�', $line) ?? $line;
-
-        if (strlen($preview) > $maxLength) {
-            $preview = substr($preview, 0, $maxLength) . '...';
-        }
-
-        return '"' . $preview . '"';
     }
 }
