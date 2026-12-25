@@ -830,7 +830,7 @@ class Document extends TextDocumentAbstract {
                 if ($skipNonNumeric) {
                     continue;
                 }
-                $this->logErrorAndThrow(RuntimeException::class, "Nicht-numerischer Wert '$value' in Zeile $rowIndex, Spalte $index");
+                $this->logErrorAndThrow(RuntimeException::class, "Nicht-numerischer Wert in Zeile $rowIndex, Spalte $index");
             }
 
             $numbers[] = number_format($normalized, $scale, '.', '');

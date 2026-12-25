@@ -579,8 +579,7 @@ class CSVDocumentParser extends HelperAbstract {
         try {
             return HeaderLine::fromString($line, $delimiter, $enclosure);
         } catch (Throwable $e) {
-            $preview = self::getLinePreview($line);
-            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Header-Zeile $lineNumber: $preview - " . $e->getMessage());
+            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Header-Zeile $lineNumber: " . $e->getMessage());
         }
     }
 
@@ -597,8 +596,7 @@ class CSVDocumentParser extends HelperAbstract {
         try {
             return DataLine::fromString($line, $delimiter, $enclosure);
         } catch (Throwable $e) {
-            $preview = self::getLinePreview($line);
-            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Zeile $lineNumber: $preview - " . $e->getMessage());
+            static::logErrorAndThrow(RuntimeException::class, "Fehler beim Parsen der Zeile $lineNumber: " . $e->getMessage());
         }
     }
 
@@ -665,23 +663,5 @@ class CSVDocumentParser extends HelperAbstract {
         }
 
         return $result;
-    }
-
-    /**
-     * Erzeugt eine gekürzte Vorschau einer CSV-Zeile für Fehlermeldungen.
-     *
-     * @param string $line Die Zeile
-     * @param int $maxLength Maximale Länge der Vorschau (Standard: 100)
-     * @return string Die gekürzte Vorschau
-     */
-    private static function getLinePreview(string $line, int $maxLength = 100): string {
-        // Steuerzeichen und Zeilenumbrüche sichtbar machen
-        $preview = preg_replace('/[\x00-\x1F]/', '�', $line) ?? $line;
-
-        if (strlen($preview) > $maxLength) {
-            $preview = substr($preview, 0, $maxLength) . '...';
-        }
-
-        return '"' . $preview . '"';
     }
 }

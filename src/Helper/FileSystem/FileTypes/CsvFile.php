@@ -252,9 +252,9 @@ class CsvFile extends HelperAbstract {
             return self::logDebugAndReturn(false, "Fehler beim Öffnen der Datei: " . $e->getMessage());
         }
 
-        foreach (self::readLines($file, $delimiter) as $row) {
+        foreach (self::readLines($file, $delimiter) as $index => $row) {
             if (!StringHelper::checkStructure($row, $structurePattern, $expectedColumns, $strict)) {
-                return self::logDebugAndReturn(false, "Strukturprüfung fehlgeschlagen bei Zeile: " . implode($delimiter, $row));
+                return self::logDebugAndReturn(false, "Strukturprüfung fehlgeschlagen bei Zeile $index (" . count($row) . ' Spalten).');
             }
 
             if (!$checkAllRows) {
@@ -284,10 +284,10 @@ class CsvFile extends HelperAbstract {
             return self::logDebugAndReturn(false, "Fehler beim Öffnen der Datei: " . $e->getMessage());
         }
 
-        foreach (self::readLines($file, $delimiter) as $row) {
+        foreach (self::readLines($file, $delimiter) as $index => $row) {
             if (StringHelper::matchColumns($row, $columnPatterns, $encoding, $strict)) {
                 $matchingRow = $row;
-                return self::logDebugAndReturn(true, "Zeile mit Muster gefunden: " . implode($delimiter, $row));
+                return self::logDebugAndReturn(true, "Zeile mit Muster gefunden: Zeile $index (" . count($row) . ' Spalten).');
             }
         }
 

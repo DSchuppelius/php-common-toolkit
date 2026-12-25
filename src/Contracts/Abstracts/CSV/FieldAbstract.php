@@ -439,7 +439,7 @@ class FieldAbstract implements FieldInterface {
                 $innerValue = str_repeat(' ', $this->innerPadding);
             }
 
-            self::logWarningIf(str_contains($innerValue, $enclosure), 'Falsche CSV-Syntax: Value enthält Enclosure: "' . $innerValue . '"');
+            self::logWarningIf(str_contains($innerValue, $enclosure), 'Falsche CSV-Syntax: Value enthält Enclosure (Länge ' . strlen($innerValue) . ').');
             return $enc . $innerValue . $enc;
         }
 

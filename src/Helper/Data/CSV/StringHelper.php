@@ -454,7 +454,7 @@ final class StringHelper extends BaseStringHelper {
 
             // Prüfe auf Excel-Exponentialformat-Manipulation (z.B. "3,21001E+13" -> "32100100000000")
             if (self::hasExcelExponentialNotation($trimmed)) {
-                self::logWarning('CSV enthält Excel-Exponentialformat - Daten wurden möglicherweise durch Excel manipuliert: ' . $trimmed);
+                self::logWarning('CSV enthält Excel-Exponentialformat - Daten wurden möglicherweise durch Excel manipuliert (Zeilenlänge ' . strlen($trimmed) . ').');
                 return true;
             }
 
@@ -643,6 +643,7 @@ final class StringHelper extends BaseStringHelper {
      * die Ausnahme und macht weiter. Bis v2.18.2 schrieb jeder solche Versuch
      * eine Fehlerzeile (eine Formaterkennung: 293 Zeilen für eine Datei). Ob
      * die Ablehnung ein Fehler ist, weiß nur der Aufrufer; er protokolliert.
+     * Die Ausnahme nennt nur Lage und Länge, nie den Inhalt der Zeile.
      *
      * @param string $line          Eingabezeile (z. B. aus einer CSV-Datei)
      * @param string $delimiter     Das Trennzeichen.
@@ -652,42 +653,33 @@ final class StringHelper extends BaseStringHelper {
      */
     public static function parseLineToFields(string $line, string $delimiter, string $enclosure): array {
         $result = [];
-        $current = '';
-        $inQuotes = false;
-        $openedAt = -1;
         $len = strlen($line);
+        $special = $delimiter . $enclosure;
         // Leerraum außerhalb der Enclosures — ohne das Trennzeichen selbst (Tab-CSV).
         $outerSpace = str_replace($delimiter, '', " \t");
+        // Ab hier folgt nur noch Leerraum.
+        $contentEnd = strlen(rtrim($line));
 
-        for ($i = 0; $i < $len; $i++) {
+        $fieldStart = 0;
+        $blankUntil = strspn($line, $outerSpace);
+        $inQuotes = false;
+        $openedAt = -1;
+        $openingRun = 0;
+
+        // Jede Stelle wird höchstens einmal je Prüfung gelesen: Eine Zeile kann
+        // Megabyte lang sein und aus lauter Enclosures bestehen.
+        for ($i = strcspn($line, $special); $i < $len; $i += 1 + strcspn($line, $special, $i + 1)) {
             $char = $line[$i];
-            $next = $line[$i + 1] ?? '';
-            $prev = $i > 0 ? $line[$i - 1] : '';
-
-            $current .= $char;
 
             if ($char === $enclosure) {
-                $onlySpaceBefore = $outerSpace !== '' && trim(substr($current, 0, -1), $outerSpace) === '';
-                if (!$inQuotes && ($prev === '' || $prev === $delimiter || $onlySpaceBefore)) {
+                $prev = $i > 0 ? $line[$i - 1] : '';
+                if (!$inQuotes && ($prev === '' || $prev === $delimiter || $blankUntil >= $i)) {
                     $inQuotes = true;
                     $openedAt = $i;
+                    $openingRun = strspn($line, $enclosure, $i);
                     continue;
                 }
-                // Ein Zeilenumbruch schließt das Feld nur, wenn danach nichts
-                // Substanzielles mehr folgt: Übergeben wird EIN Datensatz, und
-                // ein Umbruch mitten darin gehört zum Feldinhalt (mehrzeilige
-                // Adressfelder). Ohne diese Unterscheidung endet das Feld schon
-                // am ersten inneren Umbruch — bei '"""ROOM 02, 21/F,""\n12345"'
-                // gilt der Rest dann als unquotiert und die Zeile als ungültig.
-                $closesField = $inQuotes && (
-                    (($next === $delimiter
-                        || $next === ''
-                        || (($next === "\r" || $next === "\n") && trim(substr($line, $i + 1)) === ''))
-                        && self::closingRun($line, $i, $openedAt, $enclosure))
-                    || self::closesBeforeOuterSpace($line, $i, $openedAt, $delimiter, $enclosure, $outerSpace)
-                );
-
-                if ($closesField) {
+                if ($inQuotes && self::closesField($line, $i, $openedAt, $openingRun, $delimiter, $enclosure, $outerSpace, $contentEnd)) {
                     $inQuotes = false;
                     continue;
                 }
@@ -696,25 +688,18 @@ final class StringHelper extends BaseStringHelper {
                 // Ein doppeltes Quote ("",  next === enclosure) ist hingegen erlaubt:
                 // RFC4180-escaptes Quote bzw. doppelt-gewrappte Felder ("",""…) sowie
                 // Exporte, die einfach- und doppelt-gequotete Felder mischen (PayPal).
-                if ($inQuotes && $prev === $delimiter && $next !== $enclosure) {
+                if ($inQuotes && $prev === $delimiter && ($line[$i + 1] ?? '') !== $enclosure) {
                     throw new RuntimeException('Ungültige CSV-Zeile – Delimiter nach Quote-Ende ohne neues Feld');
+                }
+                if (!$inQuotes && $prev !== $delimiter) {
+                    throw new RuntimeException("Ungültige CSV-Zeile – Unerwartetes Enclosure bei Index $i (Zeilenlänge $len)");
                 }
             }
 
-            // Zeilenanfang ($prev === '') hat das Feld oben schon geoeffnet
-            if (!$inQuotes && $char === $enclosure && $prev !== $delimiter) {
-                $errormsg = sprintf(
-                    'Ungültige CSV-Zeile – Unerwartetes Enclosure bei Index %d (%s)',
-                    $i,
-                    substr($line, max(0, $i - 10), 20)
-                );
-                throw new RuntimeException($errormsg);
-            }
-
             if ($char === $delimiter && !$inQuotes) {
-                $result[] = substr($current, 0, -1);
-                $current = '';
-                continue;
+                $result[] = substr($line, $fieldStart, $i - $fieldStart);
+                $fieldStart = $i + 1;
+                $blankUntil = $fieldStart + strspn($line, $outerSpace, $fieldStart);
             }
         }
 
@@ -722,31 +707,41 @@ final class StringHelper extends BaseStringHelper {
             throw new RuntimeException('Ungültige CSV-Zeile – Feld nicht geschlossen (fehlendes Enclosure am Ende)');
         }
 
-        if ($current !== '' || str_ends_with($line, $delimiter)) {
-            $result[] = $current;
+        if ($fieldStart < $len || str_ends_with($line, $delimiter)) {
+            $result[] = substr($line, $fieldStart);
         }
 
         return $result;
     }
 
     /**
-     * Schließt das Enclosure bei $i das Feld, obwohl bis zum Trennzeichen
-     * (bzw. Zeilenende) noch Leerraum folgt (`"a"  ;b`)? Es gilt dieselbe
-     * Paritätsregel wie am Trennzeichen ({@see closingRun()}):
-     * `"Er sagte ""Hallo"" , dann"` ist EIN Feld.
+     * Schließt das Enclosure bei $i das Feld? Es muss am Trennzeichen oder am
+     * Zeilenende stehen, Leerraum dazwischen zählt nicht (`"a"  ;b`), und das
+     * schließende sein ({@see closingRun()}): `"Er sagte ""Hallo"" , dann"`
+     * ist EIN Feld.
+     *
+     * Ein Zeilenumbruch schließt das Feld nur, wenn danach nichts
+     * Substanzielles mehr folgt: Übergeben wird EIN Datensatz, und ein Umbruch
+     * mitten darin gehört zum Feldinhalt (mehrzeilige Adressfelder). Ohne diese
+     * Unterscheidung endet das Feld schon am ersten inneren Umbruch — bei
+     * '"""ROOM 02, 21/F,""\n12345"' gilt der Rest dann als unquotiert und die
+     * Zeile als ungültig.
      */
-    private static function closesBeforeOuterSpace(string $line, int $i, int $openedAt, string $delimiter, string $enclosure, string $outerSpace): bool {
+    private static function closesField(string $line, int $i, int $openedAt, int $openingRun, string $delimiter, string $enclosure, string $outerSpace, int $contentEnd): bool {
         $next = $line[$i + 1] ?? '';
-        if ($outerSpace === '' || $next === '' || !str_contains($outerSpace, $next)) {
-            return false;
+        $atEnd = $next === $delimiter || $next === '' || (($next === "\r" || $next === "\n") && $contentEnd <= $i + 1);
+        if (!$atEnd) {
+            $space = strspn($line, $outerSpace, $i + 1);
+            if ($space === 0) {
+                return false;
+            }
+            $after = $i + 1 + $space;
+            if ($contentEnd > $after && substr_compare($line, $delimiter, $after, strlen($delimiter)) !== 0) {
+                return false;
+            }
         }
 
-        $rest = ltrim(substr($line, $i + 1), $outerSpace);
-        if ($rest !== '' && !str_starts_with($rest, $delimiter) && trim($rest) !== '') {
-            return false;
-        }
-
-        return self::closingRun($line, $i, $openedAt, $enclosure);
+        return self::closingRun($line, $i, $openedAt, $openingRun, $enclosure);
     }
 
     /**
@@ -760,21 +755,17 @@ final class StringHelper extends BaseStringHelper {
      * (gerade öffnend: `""60,00""`, `""""abc"""`) schließen wie bisher an jeder
      * Folge, ebenso ein Feld nur aus Enclosures.
      */
-    private static function closingRun(string $line, int $i, int $openedAt, string $enclosure): bool {
-        $trailing = 0;
-        for ($j = $i; $j >= $openedAt && $line[$j] === $enclosure; $j--) {
-            $trailing++;
-        }
-        if ($j < $openedAt) {
+    private static function closingRun(string $line, int $i, int $openedAt, int $openingRun, string $enclosure): bool {
+        if ($openingRun % 2 === 0 || $i < $openedAt + $openingRun) {
             return true;
         }
 
-        $opening = 0;
-        for ($k = $openedAt; $line[$k] === $enclosure; $k++) {
-            $opening++;
+        $trailing = 0;
+        for ($j = $i; $line[$j] === $enclosure; $j--) {
+            $trailing++;
         }
 
-        return $opening % 2 === 0 || $trailing % 2 === 1;
+        return $trailing % 2 === 1;
     }
 
     /**
@@ -975,7 +966,7 @@ final class StringHelper extends BaseStringHelper {
             }
 
             if (!Validator::validateBySymbol($symbol, $value)) {
-                return self::logDebugAndReturn(false, "Spalte $index entspricht nicht dem erwarteten Musterzeichen '$symbol' – Wert: '$value'");
+                return self::logDebugAndReturn(false, "Spalte $index entspricht nicht dem erwarteten Musterzeichen '$symbol' (Länge " . strlen($value) . ').');
             }
         }
 
@@ -1028,7 +1019,7 @@ final class StringHelper extends BaseStringHelper {
             $patternQuoted = preg_quote($pattern, '/');
 
             if (!preg_match("/^$patternQuoted/", $cell) && !preg_match("/^$patternQuoted/", $cellUtf8)) {
-                return self::logDebugAndReturn(false, "Muster nicht gefunden: »" . $pattern . "« in Spalte[$index] = »" . $cell . "«");
+                return self::logDebugAndReturn(false, "Muster nicht gefunden: »" . $pattern . "« in Spalte[$index] (Länge " . strlen($cell) . ').');
             }
         }
 
