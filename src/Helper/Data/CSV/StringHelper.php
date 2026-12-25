@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace CommonToolkit\Helper\Data\CSV;
 
+use CommonToolkit\Contracts\Interfaces\CSV\{FieldInterface, LineInterface};
 use CommonToolkit\Entities\CSV\DataLine;
 use CommonToolkit\Enums\Common\CSV\QuotingStyle;
 use CommonToolkit\Helper\Data\{StringHelper as BaseStringHelper, Validator};
@@ -916,6 +917,32 @@ final class StringHelper extends BaseStringHelper {
         $inner = substr($trimmed, $common * $encLen, strlen($trimmed) - 2 * $common * $encLen);
 
         return str_replace($doubled, $enclosure, $inner);
+    }
+
+    /**
+     * Ist die Zeile leer, also ohne Inhalt in irgendeinem Feld? Leerraum zählt
+     * nicht als Inhalt, auch kein geschütztes Leerzeichen und kein unsichtbarer
+     * Trenner (U+200B, U+FEFF), die Tabellenprogramme in leere Zellen schreiben.
+     *
+     * Für Leser, die leere Zeilen übergehen und jede andere Zeile auswerten
+     * müssen: Eine Zeile mit Inhalt, deren Pflichtwert sich nicht lesen lässt,
+     * ist keine leere Zeile und darf nicht still wegfallen.
+     *
+     * @param LineInterface|array<array-key, scalar|null> $row Geparste Zeile, Werte oder rohe Felder
+     *                                                         ({@see parseLineToFields()}; `""` ist leer).
+     */
+    public static function isBlankRow(LineInterface|array $row, string $enclosure = '"'): bool {
+        if ($row instanceof LineInterface) {
+            $row = array_map(static fn (FieldInterface $field): string => $field->getValue(), $row->getFields());
+        }
+        foreach ($row as $value) {
+            $value = self::decodeField((string) $value, $enclosure);
+            if (trim($value) !== '' && preg_match('/^[\s\p{Z}\x{200B}\x{FEFF}]*$/u', $value) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

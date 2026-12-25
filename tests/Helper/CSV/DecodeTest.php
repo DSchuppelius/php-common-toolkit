@@ -157,6 +157,21 @@ class DecodeTest extends BaseTestCase {
         CSVDocumentParser::fromString($csv, ';');
     }
 
+    /** Leer ist eine Zeile nur ohne jeden Inhalt; ein unlesbarer Wert ist Inhalt. */
+    public function test_blank_row(): void {
+        foreach (['', ';;;', ' ; "" ;', "\u{00A0};\t;\u{200B}", '"";"  ";""""'] as $line) {
+            $fields = StringHelper::parseLineToFields($line, ';', '"');
+            $this->assertTrue(StringHelper::isBlankRow($fields), $line);
+            $this->assertTrue(StringHelper::isBlankRow(DataLine::fromString($line, ';')), $line);
+        }
+        $this->assertTrue(StringHelper::isBlankRow([null, '', "\u{FEFF}"]));
+
+        foreach (['0', ';;-', ';#WERT!;', "\xFF;", ';k.A.', ";\"\n.\";"] as $line) {
+            $this->assertFalse(StringHelper::isBlankRow(StringHelper::parseLineToFields($line, ';', '"')), bin2hex($line));
+        }
+        $this->assertFalse(StringHelper::isBlankRow([0, false, null]));
+    }
+
     public function test_text_after_closing_enclosure_is_still_rejected(): void {
         $this->expectException(RuntimeException::class);
         StringHelper::parseLineToValues('"ab"c;Z', ';');
