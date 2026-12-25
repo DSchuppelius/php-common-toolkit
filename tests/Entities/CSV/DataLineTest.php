@@ -169,8 +169,8 @@ class DataLineTest extends BaseTestCase {
 
     public function test_long_strings(): void {
         $longValues = [
-            '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""',
-            '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000"",""2000"",""0"",""EUR""',
+            '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""',
+            '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000"",""2000"",""0"",""EUR""',
         ];
 
         foreach ($longValues as $longValue) {
@@ -178,9 +178,9 @@ class DataLineTest extends BaseTestCase {
             $fields = $line->getFields();
 
             $this->assertEquals(16, $line->countFields());
-            $this->assertSame('KDC2ASKF', $fields[0]->getValue());
-            $this->assertSame('21.12.2024 17:55:41', $fields[1]->getValue());
-            $this->assertSame('c832c84d-4940-484d-a7fb-4bc98cff6a88', $fields[2]->getValue());
+            $this->assertSame('KENNUNG1', $fields[0]->getValue());
+            $this->assertSame('01.02.2024 10:20:30', $fields[1]->getValue());
+            $this->assertSame('Beispiel-0000-1111-2222-333344445555', $fields[2]->getValue());
             $this->assertSame($longValue, $line->toString());
         }
     }

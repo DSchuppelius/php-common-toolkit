@@ -46,7 +46,7 @@ class LineTest extends BaseTestCase {
             ['line' => '"""",""abc""',                'expected_strict' => 2, 'expected_non_strict' => 2],
             ['line' => '"""",""20,20"",""abc""',      'expected_strict' => 2, 'expected_non_strict' => 2],
             ['line' => '"""""","""abc"""',            'expected_strict' => 3, 'expected_non_strict' => 3],
-            ['line' => '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""', 'expected_strict' => 2, 'expected_non_strict' => 2],
+            ['line' => '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""', 'expected_strict' => 2, 'expected_non_strict' => 2],
         ];
 
         foreach ($tests as $test) {
@@ -74,7 +74,7 @@ class LineTest extends BaseTestCase {
             ['line' => '""A"","""B""","C"', 'delimiter' => ','],  // Mehrfache Enclosures
             ['line' => '"A,1","B,2","C,3"', 'delimiter' => ','],  // Kommas in Quotes
             ['line' => '"","B","C"', 'delimiter' => ','],         // Leeres Feld
-            ['line' => '""KDC2ASKF"","""Datum"""', 'delimiter' => ','],
+            ['line' => '""KENNUNG1"","""Datum"""', 'delimiter' => ','],
             ['line' => '"A ""quoted"" text","B","C"', 'delimiter' => ','], // Escaped Quotes
         ];
 
@@ -122,8 +122,8 @@ class LineTest extends BaseTestCase {
 
     public function test_has_repeated_enclosure(): void {
         $tests = [
-            ['line' => '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 2, 'strict' => true, 'expected' => true],
-            ['line' => '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000"",""2000"",""0"",""EUR""', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 2, 'strict' => true, 'expected' => true],
+            ['line' => '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 2, 'strict' => true, 'expected' => true],
+            ['line' => '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000"",""2000"",""0"",""EUR""', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 2, 'strict' => true, 'expected' => true],
             ['line' => '"Feld1",,"Feld3"', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 1, 'expected' => false],
             ['line' => '"Feld1","Feld2",', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 1, 'strict' => false, 'expected' => true],
             ['line' => '"Feld1","Feld2",', 'delimiter' => ',', 'enclosure' => '"', 'repeat' => 1, 'expected' => false],
@@ -213,32 +213,32 @@ class LineTest extends BaseTestCase {
     public function test_extract_repeated_enclosure_fields(): void {
         $tests = [
             [
-                'line' => '"KDC2ASKF","21.12.2024 17:55:41","c832c84d-4940-484d-a7fb-4bc98cff6a88","","ich@irgendwo.com","Schlussbilanz","","","","","","","","2000","200000","0","EUR"',
+                'line' => '"KENNUNG1","01.02.2024 10:20:30","Beispiel-0000-1111-2222-333344445555","","ich@example.com","Schlussbilanz","","","","","","","","2000","200000","0","EUR"',
                 'delimiter' => ',',
                 'enclosure' => '"',
                 'strict' => false,
-                'expected' => ['KDC2ASKF', '21.12.2024 17:55:41', 'c832c84d-4940-484d-a7fb-4bc98cff6a88', '', 'ich@irgendwo.com', 'Schlussbilanz', '', '', '', '', '', '', '', '2000', '200000', '0', 'EUR'],
+                'expected' => ['KENNUNG1', '01.02.2024 10:20:30', 'Beispiel-0000-1111-2222-333344445555', '', 'ich@example.com', 'Schlussbilanz', '', '', '', '', '', '', '', '2000', '200000', '0', 'EUR'],
             ],
             [
-                'line' => '"KDC2ASKF","21.12.2024 17:55:41","c832c84d-4940-484d-a7fb-4bc98cff6a88","","ich@irgendwo.com","Schlussbilanz","","","","","","","","2000,00","2000,00","0,00","EUR"',
+                'line' => '"KENNUNG1","01.02.2024 10:20:30","Beispiel-0000-1111-2222-333344445555","","ich@example.com","Schlussbilanz","","","","","","","","2000,00","2000,00","0,00","EUR"',
                 'delimiter' => ',',
                 'enclosure' => '"',
                 'strict' => false,
-                'expected' => ['KDC2ASKF', '21.12.2024 17:55:41', 'c832c84d-4940-484d-a7fb-4bc98cff6a88', '', 'ich@irgendwo.com', 'Schlussbilanz', '', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
+                'expected' => ['KENNUNG1', '01.02.2024 10:20:30', 'Beispiel-0000-1111-2222-333344445555', '', 'ich@example.com', 'Schlussbilanz', '', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
             ],
             [
-                'line' => '""KDC2ASKF"",""21.12.2024 17:55:41"",""c832c84d-4940-484d-a7fb-4bc98cff6a88"","""",""ich@irgendwo.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""',
+                'line' => '""KENNUNG1"",""01.02.2024 10:20:30"",""Beispiel-0000-1111-2222-333344445555"","""",""ich@example.com"",""Schlussbilanz"","""","""","""","""","""","""",""2000,00"",""2000,00"",""0,00"",""EUR""',
                 'delimiter' => ',',
                 'enclosure' => '"',
                 'strict' => false,
-                'expected' => ['KDC2ASKF', '21.12.2024 17:55:41', 'c832c84d-4940-484d-a7fb-4bc98cff6a88', '', 'ich@irgendwo.com', 'Schlussbilanz', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
+                'expected' => ['KENNUNG1', '01.02.2024 10:20:30', 'Beispiel-0000-1111-2222-333344445555', '', 'ich@example.com', 'Schlussbilanz', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
             ],
             [
-                'line' => '"""KDC2ASKF""","""21.12.2024 17:55:41""","""c832c84d-4940-484d-a7fb-4bc98cff6a88""","""""","""ich@irgendwo.com""","""Schlussbilanz""","""""","""""","""""","""""","""""","""""","""2000,00""","""2000,00""","""0,00""","""EUR"""',
+                'line' => '"""KENNUNG1""","""01.02.2024 10:20:30""","""Beispiel-0000-1111-2222-333344445555""","""""","""ich@example.com""","""Schlussbilanz""","""""","""""","""""","""""","""""","""""","""2000,00""","""2000,00""","""0,00""","""EUR"""',
                 'delimiter' => ',',
                 'enclosure' => '"',
                 'strict' => false,
-                'expected' => ['KDC2ASKF', '21.12.2024 17:55:41', 'c832c84d-4940-484d-a7fb-4bc98cff6a88', '', 'ich@irgendwo.com', 'Schlussbilanz', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
+                'expected' => ['KENNUNG1', '01.02.2024 10:20:30', 'Beispiel-0000-1111-2222-333344445555', '', 'ich@example.com', 'Schlussbilanz', '', '', '', '', '', '', '2000,00', '2000,00', '0,00', 'EUR'],
             ],
             [
                 'line' => '"Feld1","Feld2",""',
@@ -301,11 +301,11 @@ class LineTest extends BaseTestCase {
                 'expected' => ['Feld1', 'Feld2', 'Feld3'],
             ],
             [
-                'line' => '""KDC2ASKF"",""21.12.2024 17:55:41"",""2000,00"";',
+                'line' => '""KENNUNG1"",""01.02.2024 10:20:30"",""2000,00"";',
                 'delimiter' => ',',
                 'enclosure' => '"',
                 'closed' => ';',
-                'expected' => ['KDC2ASKF', '21.12.2024 17:55:41', '2000,00'],
+                'expected' => ['KENNUNG1', '01.02.2024 10:20:30', '2000,00'],
             ],
             [
                 'line' => '"Feld1,""2000,00"",3000,00";',

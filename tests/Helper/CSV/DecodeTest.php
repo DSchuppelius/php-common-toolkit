@@ -224,7 +224,7 @@ class DecodeTest extends BaseTestCase {
     /** SumUp: umwickelte Zeile plus angehängtes Semikolon. */
     public function test_detect_delimiter_on_line_wrapped_export_with_trailing_delimiter(): void {
         $content = "\"Kundennummer,\"\"Datum\"\",\"\"UUID\"\",\"\"Einnahme\"\"\";\n"
-            . "\"MDC2,\"\"21.12.2024\"\",\"\"c832\"\",\"\"2000,00\"\"\";\n";
+            . "\"KENNUNG1,\"\"01.02.2024\"\",\"\"0000\"\",\"\"2000,00\"\"\";\n";
 
         $this->assertSame(',', StringHelper::detectDelimiter($content, StringHelper::DEFAULT_DELIMITERS, 10));
     }
