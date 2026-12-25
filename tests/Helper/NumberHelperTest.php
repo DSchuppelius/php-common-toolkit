@@ -154,6 +154,71 @@ final class NumberHelperTest extends TestCase {
         $this->assertSame('2000.50', NumberHelper::normalizeDecimalStringOrNull('2.000,50', CountryCode::Germany));
     }
 
+    /** Ein Strich statt der Nachkommastellen ist kein Minus; das nachgestellte Minus bleibt eines. */
+    public function test_dash_instead_of_decimals_means_a_round_amount(): void {
+        $cases = [
+            '5,-' => '5.00', '5,--' => '5.00', '5.-' => '5.00', "5,\u{2013}" => '5.00', "5,\u{2014}" => '5.00',
+            '-5,-' => '-5.00', '(5,-)' => '-5.00', '5,- S' => '-5.00', '5,-H' => '5.00', '0,-' => '0.00',
+            '1.250,-' => '1250.00', "1'250.-" => '1250.00', '1 250,--' => '1250.00', '1,250.-' => '1250.00',
+            '20,- €' => '20.00', '€ 20,-' => '20.00',
+            '5,00-' => '-5.00', '5,00 -' => '-5.00', '5-' => '-5', '1.234,56- €' => '-1234.56',
+        ];
+        foreach ($cases as $text => $expected) {
+            $this->assertSame($expected, NumberHelper::normalizeDecimalStringOrNull((string) $text), (string) $text);
+            $this->assertSame($expected, NumberHelper::normalizeDecimalStringOrNull((string) $text, CountryCode::Germany), (string) $text);
+        }
+        foreach (['12,50,-', '1.25,-', '1.234,567,-', ',-', 'x,-', '5,---', '5--'] as $text) {
+            $this->assertNull(NumberHelper::normalizeDecimalStringOrNull($text), $text);
+        }
+    }
+
+    public function test_typographic_minus_counts_as_sign(): void {
+        foreach (["\u{2212}5,00", "\u{2013}5,00", "5,00\u{2212}", "5,00 \u{2013}", "\u{2212}5,00 €", "\u{2212} 5,00"] as $text) {
+            $this->assertSame('-5.00', NumberHelper::normalizeDecimalStringOrNull($text), $text);
+        }
+        foreach (["\u{2013}", "2026\u{2013}06", "\u{2212}\u{2212}5"] as $text) {
+            $this->assertNull(NumberHelper::normalizeDecimalStringOrNull($text), $text);
+        }
+    }
+
+    public function test_normalize_amount_string_reads_currency_code_and_credit_debit_mark(): void {
+        $cases = [
+            ['EUR 12,50', '12.50', CurrencyCode::Euro],
+            ['12,50EUR', '12.50', CurrencyCode::Euro],
+            ["-1.234,56\u{00A0}USD", '-1234.56', CurrencyCode::USDollar],
+            ['-EUR 5,00', '-5.00', CurrencyCode::Euro],
+            ['EUR -5,00', '-5.00', CurrencyCode::Euro],
+            ['5,00- EUR', '-5.00', CurrencyCode::Euro],
+            ['EUR 20,-', '20.00', CurrencyCode::Euro],
+            ['12.50 CR', '12.50', null],
+            ['12.50DR', '-12.50', null],
+            ['12.50 Dr.', '-12.50', null],
+            ['-12.50 DR', '-12.50', null],
+            ['12.50 DR USD', '-12.50', CurrencyCode::USDollar],
+            ['USD 12.50 CR', '12.50', CurrencyCode::USDollar],
+            ['12,50 S EUR', '-12.50', CurrencyCode::Euro],
+            ['0,00 DR', '0.00', null],
+            ['12,50', '12.50', null],
+            ['12,50 €', '12.50', null],
+        ];
+        foreach ($cases as [$text, $expected, $expectedCurrency]) {
+            $currency = CurrencyCode::USDollar;
+            $this->assertSame($expected, NumberHelper::normalizeAmountStringOrNull($text, null, $currency), $text);
+            $this->assertSame($expectedCurrency, $currency, $text);
+        }
+
+        $invalid = ['', 'EUR', 'CR', 'EUR 5,00 USD', '5,00 CR DR', '-5,00 CR', '12 XYZ', '12 eur', '5,00 Stk', 'Rechnung 12,50 EUR', str_repeat('EUR ', 50) . '5', null];
+        foreach ($invalid as $text) {
+            $currency = CurrencyCode::USDollar;
+            $this->assertNull(NumberHelper::normalizeAmountStringOrNull($text, null, $currency), (string) $text);
+            $this->assertNull($currency, (string) $text);
+        }
+
+        // Ohne eigene Methode bliebe die fremde Währung unbemerkt.
+        $this->assertNull(NumberHelper::normalizeDecimalStringOrNull('15 USD'));
+        $this->assertSame('2000', NumberHelper::normalizeAmountStringOrNull('EUR 2.000', CountryCode::Germany));
+    }
+
     /** Exponentialschreibweise wird exakt ausgeschrieben — nie als nicht-kanonischer String an bcmath. */
     public function test_normalize_decimal_string_expands_exponent_notation(): void {
         $this->assertSame('1000', NumberHelper::normalizeDecimalStringOrNull('1e3'));
