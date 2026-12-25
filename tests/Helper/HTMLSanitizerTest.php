@@ -245,6 +245,68 @@ class HTMLSanitizerTest extends BaseTestCase {
         $this->assertStringEndsWith('<p>danach</p>', $clean, 'Inhalt hinter tiefer Verschachtelung geht nicht verloren');
     }
 
+    /** @return iterable<string, array{string, int}> */
+    public static function deeplyNested(): iterable {
+        yield 'Formate' => ['<b>', 49_000];
+        yield 'Container' => ['<div>', 49_000];
+        yield 'Tabellen' => ['<table><tr><td>', 16_000];
+        yield 'Listen' => ['<ul><li>', 24_000];
+        yield 'mit fremden Endtags' => ['<ul></x><li></x>', 6_000];
+        yield 'mit Endtags außer Reichweite' => ['<div><table><tr><td></div>', 9_900];
+    }
+
+    #[DataProvider('deeplyNested')]
+    public function test_deep_nesting_costs_linear_time(string $tags, int $times): void {
+        $start = hrtime(true);
+        $clean = $this->sanitizer->clean(str_repeat($tags, $times) . 'tief<script>geheim</script>');
+        $seconds = (hrtime(true) - $start) / 1e9;
+
+        $this->assertStringContainsString('tief', $clean);
+        $this->assertStringNotContainsString('geheim', $clean);
+        $this->assertLessThan(3.0, $seconds);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function costlyForParsers(): iterable {
+        $formats = implode('', array_map(static fn (int $i): string => "<b x=$i>", range(1, 900)));
+        yield 'Formate, die jeder Absatz wieder öffnet' => ['<p>' . $formats . '</p>' . str_repeat('<p>x', 4_000)];
+        yield 'Endtags außer Reichweite' => [str_repeat('<ul><li><object></li></ul></object>', 8_000)];
+        yield 'Endtags im Kommentar' => [str_repeat('<ul><li><!--</li></ul>-->', 9_000)];
+        yield 'Endtags in CDATA' => [str_repeat('<ul><li><svg><![CDATA[></svg></li></ul>]]>', 6_000)];
+        $attributes = implode('', array_map(static fn (int $i): string => " a$i", range(1, 60_000)));
+        yield 'viele Attribute' => ["<p$attributes>x</p>"];
+        yield 'Endtags ohne Ende' => ['<p>x' . str_repeat('</p', 45_000)];
+        yield 'Taganfänge in einem Namen' => [str_repeat('<abcdefghijklmnopqr', 49_000)];
+        yield 'Taganfänge in einem Attribut' => ['<a b="' . str_repeat('<a b=\'>', 49_000)];
+    }
+
+    #[DataProvider('costlyForParsers')]
+    public function test_input_built_against_the_parsers_costs_linear_time(string $html): void {
+        $start = hrtime(true);
+        $this->sanitizer->clean($html);
+
+        $this->assertLessThan(3.0, (hrtime(true) - $start) / 1e9);
+    }
+
+    public function test_many_attributes_keep_the_element_and_the_text(): void {
+        $many = implode('', array_map(static fn (int $i): string => " data-a$i=\"v>$i\"", range(1, 190)));
+
+        $this->assertSame('<p><a href="https://example.test/">Text</a> danach</p>', $this->sanitizer->clean("<p$many><a$many href=\"https://example.test/\">Text</a> danach</p>"));
+        // Ein Vergleich im Skript sieht wie ein Taganfang aus; der Text dahinter bleibt.
+        $this->assertSame('<p>davor</p><p>danach</p>', $this->sanitizer->clean('<p>davor</p><script>for (i = 0; i <n; i++) {' . str_repeat(' x = y ;', 400) . '}</script><p>danach</p>'));
+        $this->assertSame('<p>davor</p><p>danach</p>', $this->sanitizer->clean('<p>davor</p><!-- a <b ' . str_repeat(' x-- y', 400) . ' --><p>danach</p>'));
+    }
+
+    /** Knapp an der Tiefengrenze lesen beide Parser denselben Text, in der Reihenfolge der Eingabe. */
+    public function test_flattened_text_keeps_its_order(): void {
+        foreach ([1, 2, 3, 40] as $maxDepth) {
+            $sanitizer = new HTMLSanitizer(HTMLSanitizerPolicy::richText()->with(maxDepth: $maxDepth));
+            $html = str_repeat('<b>', $maxDepth) . 'a<i>b<u>c</u><!-- x --><em>d<svg>e</svg></em>f</i>g' . str_repeat('</b>', $maxDepth) . 'h';
+
+            $this->assertSame('abcdfgh', strip_tags($sanitizer->clean($html)), "maxDepth $maxDepth");
+        }
+    }
+
     public function test_depth_limit_comes_from_the_policy(): void {
         $sanitizer = new HTMLSanitizer(HTMLSanitizerPolicy::richText()->with(maxDepth: 3));
 
@@ -317,6 +379,23 @@ class HTMLSanitizerTest extends BaseTestCase {
         $this->assertFalse(HTMLSanitizer::allowsHref('https://example.test/a b'));
         $this->assertFalse(HTMLSanitizer::allowsHref('https://example.test/', [], 2048));
         $this->assertFalse(HTMLSanitizer::allowsHref('https://example.test/', ['https'], 10));
+    }
+
+    public function test_allows_href_refuses_invisible_characters_and_user_info(): void {
+        foreach (["\u{00A0}", "\u{2028}", "\u{3000}", "\u{200B}", "\u{202E}", "\u{FEFF}", "\u{0085}", "\xFF"] as $hidden) {
+            $this->assertFalse(HTMLSanitizer::allowsHref("https://exa{$hidden}mple.test/"), bin2hex($hidden));
+            $this->assertFalse(HTMLSanitizer::allowsHref("https://example.test/{$hidden}x"), bin2hex($hidden));
+        }
+        foreach (['https://user:pw@evil.test/', 'https://bank.test@evil.test', 'https://@evil.test/', 'http://a@b.test?x'] as $href) {
+            $this->assertFalse(HTMLSanitizer::allowsHref($href, ['https', 'http']), $href);
+        }
+
+        // Kein Benutzer im Host, sondern ein Zeichen im Pfad, in der Abfrage oder im Anker.
+        foreach (['https://example.test/@name', 'https://example.test?mail=a@b.test', 'https://example.test#a@b', 'https://example.test/größe/€'] as $href) {
+            $this->assertTrue(HTMLSanitizer::allowsHref($href), $href);
+        }
+        $this->assertTrue(HTMLSanitizer::allowsHref('ftp://user@files.test/x', ['ftp']));
+        $this->assertTrue(HTMLSanitizer::allowsHref('mailto:info@example.test'));
     }
 
     public function test_allows_href_never_allows_script_schemes_even_when_listed(): void {
