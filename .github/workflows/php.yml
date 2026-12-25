@@ -31,7 +31,7 @@ jobs:
         php-version: ${{ matrix.php-version }}
 
     - name: Run install-dependencies.sh
-      run: bash installscript/install-dependencies.sh
+      run: bash installscript/install-dependencies.sh --strict
 
     - name: Validate composer.json and composer.lock
       run: composer validate --strict
