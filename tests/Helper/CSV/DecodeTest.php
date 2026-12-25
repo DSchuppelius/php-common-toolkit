@@ -256,4 +256,23 @@ class DecodeTest extends BaseTestCase {
         $this->assertSame(';', StringHelper::detectDelimiterByConsistency("Mitgliederliste\nMeier\nSchulze\n"));
         $this->assertSame('|', StringHelper::detectDelimiterByConsistency("eine Spalte\n", StringHelper::DEFAULT_DELIMITERS, 50, '|'));
     }
+
+    /** Ein Dezimalkomma je Zeile zerlegt gleichmäßiger als das Trennzeichen, wenn einzelne Zeilen ein Feld mehr haben. */
+    public function test_detect_delimiter_by_consistency_ignores_one_decimal_comma_per_line(): void {
+        $content = "Datum;Text;Betrag\n01.02.2026;Miete;900,00\n02.02.2026;Strom;60,25\n03.02.2026;Porto;1,60;Notiz\n04.02.2026;Papier;4,99;Notiz\n05.02.2026;Lohn;1.500,00\n";
+
+        $this->assertSame(';', StringHelper::detectDelimiterByConsistency($content));
+        $this->assertSame(';', StringHelper::detectDelimiterByConsistency($content, [',', '|', "\t", ';'], default: ''));
+        $this->assertSame("\t", StringHelper::detectDelimiterByConsistency(str_replace(';', "\t", $content)));
+        // Zwei Dezimalkommas je Zeile
+        $this->assertSame('|', StringHelper::detectDelimiterByConsistency("Netto|Brutto\n1,00|1,19\n2,00|2,38|x\n3,00|3,57\n4,00|4,76|x\n5,00|5,95\n"));
+    }
+
+    public function test_detect_delimiter_by_consistency_keeps_the_comma_where_it_separates(): void {
+        // Zahlen ohne Überschrift, nur Kommas
+        $this->assertSame(',', StringHelper::detectDelimiterByConsistency("1,2,3\n4,5,6\n7,8,9\n"));
+        // Ein Semikolon in einer von drei Zeilen ist kein Gegenbeleg
+        $this->assertSame(',', StringHelper::detectDelimiterByConsistency("1,2\n3,4\n5,6;7\n"));
+        $this->assertSame(',', StringHelper::detectDelimiterByConsistency("Datum,Text,Betrag\n2026-02-01,a;b,1.50\n2026-02-02,c;d,2.50\n2026-02-03,e;f;g,3.50\n"));
+    }
 }
