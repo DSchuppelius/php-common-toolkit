@@ -14,6 +14,7 @@ namespace CommonToolkit\Helper\Data;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
 use CommonToolkit\Entities\XML\XsdValidationResult;
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
 use CommonToolkit\Helper\FileSystem\File;
 use DOMDocument;
 use DOMElement;
@@ -36,58 +37,132 @@ use RuntimeException;
 class XmlHelper extends HelperAbstract {
     use ErrorLog;
 
+    /** Flags, die Entities auflösen oder eine DTD nachladen; hinter {@see loadUntrusted()} nie erlaubt. */
+    private const DTD_FLAGS = LIBXML_NOENT | LIBXML_DTDLOAD | LIBXML_DTDATTR | LIBXML_DTDVALID | LIBXML_XINCLUDE;
+
     /**
-     * Validiert ein XML-Dokument auf syntaktische Korrektheit.
+     * Lädt fremdes XML - die eine Stelle für alle Leser, deren Eingabe von
+     * außen kommt.
+     *
+     * Abgewiesen wird jede DOCTYPE, mit $allowDoctype nur eine mit
+     * Entity-Deklarationen: Eine Datei von 100 KB kann ein internes Entity
+     * tausendfach verwenden und den Text beim Lesen der Knoten auf Gigabyte
+     * vervielfachen, ohne dass libxml eingreift. Eine DOCTYPE ohne Entities
+     * (RSS 0.91, Property-Listen, GDPdU, BMEcat, XHTML) ist harmlos. Geprüft
+     * wird am geparsten Dokument, also in jeder Kodierung.
+     *
+     * Netzwerkzugriffe sind aus; Flags, die Entities auflösen oder eine DTD
+     * laden, wirken nicht. Der libxml-Zustand des Aufrufers (interne Fehler an
+     * oder aus) bleibt, wie er war; ins Protokoll schreibt die Methode nichts.
+     *
+     * @param DOMDocument $document Ziel, auch eine Unterklasse; nach einer Ausnahme ist sein Inhalt unbestimmt.
+     * @param string $xml Der XML-Text
+     * @param int $additionalFlags Zusätzliche LIBXML_*-Flags (z.B. LIBXML_NOBLANKS)
+     * @param bool $allowDoctype DOCTYPE ohne Entity-Deklarationen zulassen
+     * @return list<string> Meldungen, die das Laden nicht verhindert haben (etwa ein nicht deklarierter Präfix)
+     * @throws MalformedDocumentException Kein wohlgeformtes XML, unerlaubte DOCTYPE oder Entity-Deklarationen
+     */
+    public static function loadUntrusted(DOMDocument $document, string $xml, int $additionalFlags = 0, bool $allowDoctype = false): array {
+        if (trim($xml) === '') {
+            throw new MalformedDocumentException('Ungültiges XML-Dokument: kein Inhalt');
+        }
+
+        $document->substituteEntities = false;
+        $document->resolveExternals = false;
+        $document->validateOnParse = false;
+        $flags = ($additionalFlags & ~(self::DTD_FLAGS | LIBXML_NOERROR | LIBXML_NOWARNING)) | LIBXML_NONET;
+        // PARSEHUGE schaltet auch die Bremse gegen verschachtelte Entities ab, die schon beim Parsen wirken.
+        if (($flags & LIBXML_PARSEHUGE) !== 0 && self::mayHaveDoctype($xml)) {
+            $flags &= ~LIBXML_PARSEHUGE;
+        }
+
+        $useInternalErrors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $loaded = $document->loadXML($xml, $flags);
+            $errors = self::getLibXmlErrors();
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($useInternalErrors);
+        }
+
+        if (!$loaded) {
+            throw new MalformedDocumentException('Ungültiges XML-Dokument: ' . ($errors[0] ?? 'Unbekannter Fehler'));
+        }
+        if (self::declaresEntities($document)) {
+            throw new MalformedDocumentException('XML-Dokument mit Entity-Deklarationen wird nicht gelesen');
+        }
+        if (!$allowDoctype && $document->doctype !== null) {
+            throw new MalformedDocumentException('XML-Dokument mit DOCTYPE wird nicht gelesen');
+        }
+
+        return $errors;
+    }
+
+    /** Deklariert die DOCTYPE eines geladenen Dokuments Entities (auch Parameter-Entities)? */
+    public static function declaresEntities(DOMDocument $document): bool {
+        $doctype = $document->doctype;
+
+        return $doctype !== null
+            && ($doctype->entities->length > 0 || stripos((string) $doctype->internalSubset, '<!ENTITY') !== false);
+    }
+
+    /**
+     * Kann der Text eine DOCTYPE enthalten? Im Zweifel ja: In Kodierungen, die
+     * "<" anders schreiben (UTF-7, EBCDIC), sieht die Textsuche nichts.
+     */
+    private static function mayHaveDoctype(string $xml): bool {
+        if (str_contains(substr($xml, 0, 4), "\0")) {
+            $xml = str_replace("\0", '', $xml);
+        }
+        if (stripos($xml, '<!DOCTYPE') !== false || preg_match('/^(?:\xEF\xBB\xBF|\xFF\xFE|\xFE\xFF)?\s*</', $xml) !== 1) {
+            return true;
+        }
+
+        return preg_match('/^[^>]*\sencoding\s*=\s*["\'](?!(?:utf-?8|utf-?16(?:le|be)?|us-ascii|iso-8859-\d+|windows-125\d)["\'])/i', $xml) === 1;
+    }
+
+    /**
+     * Validiert ein XML-Dokument auf syntaktische Korrektheit. Entity-
+     * Deklarationen gelten als ungültig ({@see loadUntrusted()}).
      *
      * @param string $xml Der XML-String
      * @return bool True wenn gültig, false andernfalls
      */
     public static function isValid(string $xml): bool {
-        $doc = new DOMDocument;
-
-        // Temporär XML-Fehler unterdrücken
-        $useInternalErrors = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-
-        $result = $doc->loadXML($xml, LIBXML_NONET);
-        $errors = libxml_get_errors();
-
-        libxml_use_internal_errors($useInternalErrors);
-
-        if (!$result || !empty($errors)) {
-            foreach ($errors as $error) {
-                self::logError("XML-Validierung: " . trim($error->message) . " (Zeile {$error->line})");
-            }
-            return false;
+        try {
+            $errors = self::loadUntrusted(new DOMDocument, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            $errors = [$e->getMessage()];
+        }
+        foreach ($errors as $error) {
+            self::logError('XML-Validierung: ' . $error);
         }
 
-        return true;
+        return $errors === [];
     }
 
     /**
      * Lädt einen XML-String sicher als SimpleXMLElement (XXE-geschützt).
      *
      * Deaktiviert externe Entities und Netzwerkzugriffe, um XXE-Angriffe,
-     * SSRF und Billion-Laughs-DoS zu verhindern.
+     * SSRF und Billion-Laughs-DoS zu verhindern. Ein Dokument mit
+     * Entity-Deklarationen ergibt false, eine DOCTYPE ohne Entities ist
+     * erlaubt ({@see loadUntrusted()}).
      *
      * @param string $xml Der XML-String
      * @param int $additionalFlags Zusätzliche LIBXML_*-Flags (z.B. LIBXML_NOCDATA)
      * @return \SimpleXMLElement|false SimpleXMLElement oder false bei Fehler
      */
     public static function safeLoadString(string $xml, int $additionalFlags = 0): \SimpleXMLElement|false {
-        $useInternalErrors = libxml_use_internal_errors(true);
-        libxml_clear_errors();
+        $doc = new DOMDocument;
+        try {
+            self::loadUntrusted($doc, $xml, $additionalFlags, true);
+        } catch (MalformedDocumentException) {
+            return false;
+        }
 
-        $result = simplexml_load_string(
-            $xml,
-            'SimpleXMLElement',
-            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | $additionalFlags
-        );
-
-        libxml_clear_errors();
-        libxml_use_internal_errors($useInternalErrors);
-
-        return $result;
+        return simplexml_import_dom($doc) ?? false;
     }
 
     /**
@@ -119,20 +194,13 @@ class XmlHelper extends HelperAbstract {
      * @return bool false bei ungültigem XML bzw. DTD
      */
     public static function safeLoadInto(DOMDocument $document, string $xml, int $additionalFlags = 0): bool {
-        if ($xml === '' || preg_match('/<!DOCTYPE|<!ENTITY/i', $xml) === 1) {
+        try {
+            self::loadUntrusted($document, $xml, $additionalFlags);
+        } catch (MalformedDocumentException) {
             return false;
         }
 
-        $useInternalErrors = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-        try {
-            // Die Textsuche sieht nur ASCII-kompatible Kodierungen; in UTF-16 steht die DOCTYPE erst nach dem Parsen fest.
-            return $document->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | $additionalFlags)
-                && $document->doctype === null;
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($useInternalErrors);
-        }
+        return true;
     }
 
     /**
@@ -159,23 +227,32 @@ class XmlHelper extends HelperAbstract {
         }
 
         $doc = new DOMDocument;
-
-        // XML-Fehler sammeln
-        $useInternalErrors = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            $errors = self::getLibXmlErrors();
-            libxml_use_internal_errors($useInternalErrors);
-            return ['valid' => false, 'errors' => $errors];
+        try {
+            self::loadUntrusted($doc, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            return ['valid' => false, 'errors' => [$e->getMessage()]];
         }
 
-        $isValid = $doc->schemaValidate($xsdFile);
-        $errors = $isValid ? [] : self::getLibXmlErrors();
+        return self::validateSchema($doc, $xsdFile);
+    }
 
-        libxml_use_internal_errors($useInternalErrors);
+    /**
+     * Prüft ein geladenes Dokument gegen ein Schema und sammelt die Meldungen,
+     * ohne den libxml-Zustand des Aufrufers zu verändern.
+     *
+     * @return array{valid: bool, errors: string[]}
+     */
+    public static function validateSchema(DOMDocument $document, string $xsdFile): array {
+        $useInternalErrors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $valid = $document->schemaValidate($xsdFile);
 
-        return ['valid' => $isValid, 'errors' => $errors];
+            return ['valid' => $valid, 'errors' => $valid ? [] : self::getLibXmlErrors()];
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($useInternalErrors);
+        }
     }
 
     /**
@@ -198,7 +275,7 @@ class XmlHelper extends HelperAbstract {
     /**
      * Sammelt LibXML-Fehler und formatiert sie als String-Array.
      *
-     * @return string[] Array von Fehlermeldungen
+     * @return list<string> Array von Fehlermeldungen
      */
     public static function getLibXmlErrors(): array {
         $errors = [];
@@ -228,10 +305,7 @@ class XmlHelper extends HelperAbstract {
         $doc = new DOMDocument;
         $doc->preserveWhiteSpace = false;
         $doc->formatOutput = true;
-
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiger XML-String');
-        }
+        self::loadOrThrow($doc, $xml);
 
         $formatted = $doc->saveXML();
         if ($formatted === false) {
@@ -249,8 +323,10 @@ class XmlHelper extends HelperAbstract {
      */
     public static function extractNamespaces(string $xml): array {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            return self::logErrorAndReturn([], 'Fehler beim Laden des XML für Namespace-Extraktion');
+        try {
+            self::loadUntrusted($doc, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            return self::logErrorAndReturn([], 'Fehler beim Laden des XML für Namespace-Extraktion: ' . $e->getMessage());
         }
 
         $xpath = new DOMXPath($doc);
@@ -279,11 +355,22 @@ class XmlHelper extends HelperAbstract {
      */
     public static function xmlToArray(string $xml, bool $preserveAttributes = true): array {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiger XML-String');
-        }
+        self::loadOrThrow($doc, $xml);
 
         return self::nodeToArray($doc->documentElement, $preserveAttributes);
+    }
+
+    /**
+     * Lädt XML für die Methoden, die ein ungültiges Dokument als InvalidArgumentException melden.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function loadOrThrow(DOMDocument $document, string $xml): void {
+        try {
+            self::loadUntrusted($document, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiger XML-String: ' . $e->getMessage(), [], $e);
+        }
     }
 
     /**
@@ -341,9 +428,7 @@ class XmlHelper extends HelperAbstract {
      */
     public static function xpath(string $xml, string $xpath, array $namespaces = []): array {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiger XML-String');
-        }
+        self::loadOrThrow($doc, $xml);
 
         $xpathObj = new DOMXPath($doc);
 
@@ -376,9 +461,7 @@ class XmlHelper extends HelperAbstract {
      */
     public static function xpathNodes(string $xml, string $xpath, array $namespaces = []): array {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiger XML-String');
-        }
+        self::loadOrThrow($doc, $xml);
 
         $xpathObj = new DOMXPath($doc);
 
@@ -529,8 +612,10 @@ class XmlHelper extends HelperAbstract {
      */
     public static function validateSepaXml(string $xml, string $schemaDir): array {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            return ['valid' => false, 'errors' => ['Ungültiger XML'], 'messageType' => null, 'schemaVersion' => null];
+        try {
+            self::loadUntrusted($doc, $xml);
+        } catch (MalformedDocumentException $e) {
+            return ['valid' => false, 'errors' => ['Ungültiger XML', $e->getMessage()], 'messageType' => null, 'schemaVersion' => null];
         }
 
         $root = $doc->documentElement;
@@ -726,8 +811,10 @@ class XmlHelper extends HelperAbstract {
      */
     public static function minify(string $xml): string {
         $doc = new DOMDocument;
-        if (!$doc->loadXML($xml, LIBXML_NONET)) {
-            return self::logErrorAndReturn($xml, 'Fehler beim XML-Minify: Ungültiges XML');
+        try {
+            self::loadUntrusted($doc, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            return self::logErrorAndReturn($xml, 'Fehler beim XML-Minify: ' . $e->getMessage());
         }
 
         $doc->preserveWhiteSpace = false;

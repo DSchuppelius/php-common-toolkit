@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace CommonToolkit\Helper\FileSystem\FileTypes;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
 use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Helper\FileSystem\File;
 use DOMDocument;
@@ -42,29 +43,29 @@ class XmlFile extends HelperAbstract {
     public static function getMetaData(string $file): array {
         self::checkDomExtension();
 
-        $resolvedFile = self::resolveFile($file);
-        $xml = new DOMDocument;
+        $xml = self::load($file);
 
-        libxml_use_internal_errors(true);
-        if (!$xml->load($resolvedFile, LIBXML_NONET)) {
-            $errors = libxml_get_errors();
-            $errorMessages = [];
-            foreach ($errors as $error) {
-                $errorMessages[] = trim($error->message);
-            }
-            libxml_clear_errors();
-
-            self::logErrorAndThrow(Exception::class, "Fehler beim Laden der XML-Datei: $file - " . implode(', ', $errorMessages));
-        }
-
-        $metadata = [
+        return [
             'RootElement' => $xml->documentElement->tagName ?? 'Unbekannt',
             'Encoding' => $xml->encoding ?? 'Unbekannt',
             'Version' => $xml->xmlVersion ?? 'Unbekannt',
         ];
+    }
 
-        libxml_clear_errors();
-        return $metadata;
+    /**
+     * @throws FileNotFoundException Falls die Datei nicht existiert.
+     * @throws Exception Falls das XML ungültig ist oder Entities deklariert ({@see XmlHelper::loadUntrusted()}).
+     */
+    private static function load(string $file): DOMDocument {
+        $xml = new DOMDocument;
+        $content = File::read(self::resolveFile($file));
+        try {
+            XmlHelper::loadUntrusted($xml, $content, 0, true);
+        } catch (MalformedDocumentException $e) {
+            self::logErrorAndThrow(Exception::class, "Fehler beim Laden der XML-Datei: $file - " . $e->getMessage(), [], $e);
+        }
+
+        return $xml;
     }
 
     /**
@@ -136,22 +137,7 @@ class XmlFile extends HelperAbstract {
     public static function countRecords(string $file, ?string $elementName = null): int {
         self::checkDomExtension();
 
-        $resolvedFile = self::resolveFile($file);
-        $xml = new DOMDocument;
-        libxml_use_internal_errors(true);
-
-        if (!$xml->load($resolvedFile, LIBXML_NONET)) {
-            $errors = libxml_get_errors();
-            $errorMessages = [];
-            foreach ($errors as $error) {
-                $errorMessages[] = trim($error->message);
-            }
-            libxml_clear_errors();
-
-            self::logErrorAndThrow(Exception::class, "Fehler beim Laden der XML-Datei: $file - " . implode(', ', $errorMessages));
-        }
-
-        $root = $xml->documentElement;
+        $root = self::load($file)->documentElement;
         if (!$root) {
             return self::logErrorAndReturn(0, "Kein Root-Element gefunden in $file");
         }
@@ -169,7 +155,6 @@ class XmlFile extends HelperAbstract {
             self::logDebug("XML-Datei $file enthält $count direkte Kindelement(e) unter <$root->tagName>.");
         }
 
-        libxml_clear_errors();
         return $count;
     }
 

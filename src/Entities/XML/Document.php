@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace CommonToolkit\Entities\XML;
 
 use CommonToolkit\Contracts\Interfaces\XML\{XmlDocumentInterface, XmlElementInterface};
+use CommonToolkit\Exceptions\Parsers\MalformedDocumentException;
 use CommonToolkit\Generators\XML\XmlGenerator;
 use CommonToolkit\Helper\Data\XmlHelper;
 use CommonToolkit\Helper\FileSystem\File;
@@ -182,22 +183,17 @@ class Document implements XmlDocumentInterface {
     /**
      * Erstellt ein Dokument aus einem XML-String.
      *
-     * @throws InvalidArgumentException Bei ungültigem XML
+     * @throws InvalidArgumentException Bei ungültigem XML oder Entity-Deklarationen
      */
     public static function fromString(string $xml): self {
         $doc = new DOMDocument;
-
-        libxml_use_internal_errors(true);
-        $result = $doc->loadXML($xml, LIBXML_NONET);
-        $errors = libxml_get_errors();
-        libxml_clear_errors();
-
-        if (!$result || !empty($errors)) {
-            $errorMessages = array_map(
-                fn ($e) => trim($e->message),
-                $errors
-            );
-            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiges XML: ' . implode(', ', $errorMessages));
+        try {
+            $errors = XmlHelper::loadUntrusted($doc, $xml, 0, true);
+        } catch (MalformedDocumentException $e) {
+            self::logErrorAndThrow(InvalidArgumentException::class, $e->getMessage(), [], $e);
+        }
+        if ($errors !== []) {
+            self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültiges XML: ' . implode(', ', $errors));
         }
 
         if ($doc->documentElement === null) {
