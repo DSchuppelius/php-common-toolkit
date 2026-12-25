@@ -1,0 +1,32 @@
+# PHPStan-Regel des common-toolkit: Helfer statt roher PHP-Funktionen
+# (File, Folder, NumberHelper, JsonHelper, IPHelper ...). Einbinden in der phpstan.neon:
+#
+#   includes:
+#       - vendor/dschuppelius/php-common-toolkit/phpstan-helper-rules.neon
+#
+# Funktionen erlauben bzw. Klassen ausnehmen (die Listen werden erweitert):
+#
+#   parameters:
+#       toolkitHelperIgnoredFunctions:
+#           - json_encode
+#       toolkitHelperAllowedClasses:
+#           - Mein\Skript\OhneVendor
+#
+# Fehlerkennung zum gezielten Ignorieren: commonToolkit.preferHelper
+
+parametersSchema:
+    toolkitHelperIgnoredFunctions: listOf(string())
+    toolkitHelperAllowedClasses: listOf(string())
+
+parameters:
+    toolkitHelperIgnoredFunctions: []
+    toolkitHelperAllowedClasses: []
+
+services:
+    -
+        class: CommonToolkit\PHPStan\PreferToolkitHelperRule
+        arguments:
+            ignoredFunctions: %toolkitHelperIgnoredFunctions%
+            allowedClasses: %toolkitHelperAllowedClasses%
+        tags:
+            - phpstan.rules.rule

@@ -51,7 +51,7 @@ src/
 ├── Generators/         # Document generators (CEF, CSV, XLSX, XML)
 ├── Helper/             # Utility classes (Data, FileSystem, Geo, Media, Office, Shell, Java, Platform)
 ├── Parsers/            # Document parsers (Authentication-Results, Compound File, CSV, HTML, ICalendar, Outlook .msg, Internet mail .eml, mbox, Payment/EPC QR, XLSX, XML)
-├── PHPStan/            # PHPStan rule: processes only via Shell
+├── PHPStan/            # PHPStan rules: processes only via Shell, toolkit helpers instead of raw PHP functions
 ├── Traits/             # Reusable traits
 └── ValueObjects/       # Typed value objects (Gtin, IpAddress, ByteSize, Duration, ...)
 ```
@@ -837,6 +837,27 @@ parameters:
 
 Dynamische Aufrufe (`$f = 'exec'; $f()`) erkennt die Regel nicht.
 
+### PHPStan-Regel: Helfer statt roher PHP-Funktionen
+
+Eine zweite Regel meldet PHP-Funktionen, für die das Toolkit einen Helfer hat, und nennt ihn (Kennung
+`commonToolkit.preferHelper`): Dateien und Ordner (`is_file`, `file_get_contents`, `glob`, `tempnam` …),
+`number_format`, `json_encode`/`json_decode`, `filter_var` mit IP, E-Mail oder URL, `pathinfo` mit
+`PATHINFO_EXTENSION`. Sie ist nicht Teil von `phpstan-rules.neon`, ein Projekt schaltet sie eigens ein:
+
+```neon
+includes:
+    - vendor/dschuppelius/php-common-toolkit/phpstan-helper-rules.neon
+
+parameters:
+    toolkitHelperIgnoredFunctions:      # optional: Funktionen, die erlaubt bleiben
+        - json_encode
+    toolkitHelperAllowedClasses:        # optional: Klassen, in denen alles erlaubt ist
+        - App\Skript\OhneVendor
+```
+
+Vorhandene Stellen nimmt die Baseline von PHPStan auf (`vendor/bin/phpstan analyse --generate-baseline`). Lesen
+aus `php://stdin` oder `php://input` meldet die Regel nicht.
+
 ### Passwörter für qpdf (`PdfFile`)
 
 `PdfFile::decrypt()`, `encrypt()` und `getMetaData($datei, $passwort)` geben Passwörter nie auf der Befehlszeile
@@ -947,6 +968,12 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.28.0 — PHPStan-Regel: Helfer statt roher PHP-Funktionen
+
+- Neu: `CommonToolkit\PHPStan\PreferToolkitHelperRule` mit eigener Einbindungsdatei `phpstan-helper-rules.neon`.
+  Sie nennt zu rohen Aufrufen wie `is_file()` oder `number_format()` den passenden Helfer. Ohne die Einbindung
+  ändert sich nichts.
 
 ### 2.27.0 — Zeitstempel in CSV-Feldern, Whisper ohne Text im Protokoll
 
