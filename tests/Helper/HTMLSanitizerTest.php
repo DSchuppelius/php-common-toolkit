@@ -245,6 +245,27 @@ class HTMLSanitizerTest extends BaseTestCase {
         $this->assertStringEndsWith('<p>danach</p>', $clean, 'Inhalt hinter tiefer Verschachtelung geht nicht verloren');
     }
 
+    /** Der erste Teil liest sich wie ein ganzes Dokument; dahinter hängen Mailprogramme Hinweise an. */
+    public function test_text_behind_the_end_of_a_document_is_kept(): void {
+        $html = '<html><body><p>Text</p></body></html><p>Hinweis</p></BODY ></html>Ende';
+
+        $this->assertSame('<p>Text</p><p>Hinweis</p><p>Ende</p>', $this->sanitizer->clean($html));
+        // Mit so vielen Tags liest libxml2 auch ab PHP 8.4.
+        $this->assertSame('<p>Text</p><p>Hinweis</p><p>Ende</p>', $this->sanitizer->clean(str_repeat('<svg></svg>', 600) . $html));
+    }
+
+    /** libxml2 hört ab 2.14 trotz PARSEHUGE bei Tiefe 2048 auf zu lesen. */
+    public function test_nothing_is_lost_behind_extreme_nesting(): void {
+        foreach (['<b>' => '</b>', '<svg></svg><div>' => '</div>', '<ul><li>' => '</li></ul>'] as $open => $close) {
+            $clean = $this->sanitizer->clean('<p>davor</p>' . str_repeat($open, 3_000) . 'tief<script>geheim</script>' . str_repeat($close, 3_000) . '<p>danach</p>');
+
+            $this->assertStringStartsWith('<p>davor</p>', $clean, $open);
+            $this->assertStringContainsString('tief', $clean, $open);
+            $this->assertStringNotContainsString('geheim', $clean, $open);
+            $this->assertStringEndsWith('<p>danach</p>', $clean, $open);
+        }
+    }
+
     /** @return iterable<string, array{string, int}> */
     public static function deeplyNested(): iterable {
         yield 'Formate' => ['<b>', 49_000];
@@ -257,35 +278,31 @@ class HTMLSanitizerTest extends BaseTestCase {
 
     #[DataProvider('deeplyNested')]
     public function test_deep_nesting_costs_linear_time(string $tags, int $times): void {
-        $start = self::cpuSeconds();
-        $clean = $this->sanitizer->clean(str_repeat($tags, $times) . 'tief<script>geheim</script>');
-        $seconds = self::cpuSeconds() - $start;
+        $clean = self::assertLinearTime($times, static fn (int $n): string => str_repeat($tags, $n) . 'tief<script>geheim</script>', $this->sanitizer->clean(...));
 
         $this->assertStringContainsString('tief', $clean);
         $this->assertStringNotContainsString('geheim', $clean);
-        $this->assertLessThan(3.0, $seconds);
     }
 
-    /** @return iterable<string, array{string}> */
+    /** @return iterable<string, array{callable(int): string, int}> */
     public static function costlyForParsers(): iterable {
         $formats = implode('', array_map(static fn (int $i): string => "<b x=$i>", range(1, 900)));
-        yield 'Formate, die jeder Absatz wieder öffnet' => ['<p>' . $formats . '</p>' . str_repeat('<p>x', 4_000)];
-        yield 'Endtags außer Reichweite' => [str_repeat('<ul><li><object></li></ul></object>', 8_000)];
-        yield 'Endtags im Kommentar' => [str_repeat('<ul><li><!--</li></ul>-->', 9_000)];
-        yield 'Endtags in CDATA' => [str_repeat('<ul><li><svg><![CDATA[></svg></li></ul>]]>', 6_000)];
-        $attributes = implode('', array_map(static fn (int $i): string => " a$i", range(1, 60_000)));
-        yield 'viele Attribute' => ["<p$attributes>x</p>"];
-        yield 'Endtags ohne Ende' => ['<p>x' . str_repeat('</p', 45_000)];
-        yield 'Taganfänge in einem Namen' => [str_repeat('<abcdefghijklmnopqr', 49_000)];
-        yield 'Taganfänge in einem Attribut' => ['<a b="' . str_repeat('<a b=\'>', 49_000)];
+        yield 'Formate, die jeder Absatz wieder öffnet' => [static fn (int $n): string => '<p>' . $formats . '</p>' . str_repeat('<p>x', $n), 4_000];
+        yield 'Endtags außer Reichweite' => [static fn (int $n): string => str_repeat('<ul><li><object></li></ul></object>', $n), 8_000];
+        yield 'Endtags im Kommentar' => [static fn (int $n): string => str_repeat('<ul><li><!--</li></ul>-->', $n), 9_000];
+        yield 'Endtags in CDATA' => [static fn (int $n): string => str_repeat('<ul><li><svg><![CDATA[></svg></li></ul>]]>', $n), 6_000];
+        yield 'viele Attribute' => [static fn (int $n): string => '<p' . implode('', array_map(static fn (int $i): string => " a$i", range(1, $n))) . '>x</p>', 60_000];
+        yield 'Endtags ohne Ende' => [static fn (int $n): string => '<p>x' . str_repeat('</p', $n), 45_000];
+        yield 'Dokumentende ohne Ende' => [static fn (int $n): string => str_repeat('<svg></svg>', 1_001) . str_repeat('</body ', $n), 45_000];
+        yield 'Endtags, die eine Tabelle aufhält' => [static fn (int $n): string => '<b><table>' . str_repeat('<span>', $n) . str_repeat('</b>', $n), 24_000];
+        yield 'Taganfänge in einem Namen' => [static fn (int $n): string => str_repeat('<abcdefghijklmnopqr', $n), 49_000];
+        yield 'Taganfänge in einem Attribut' => [static fn (int $n): string => '<a b="' . str_repeat('<a b=\'>', $n), 49_000];
     }
 
+    /** @param callable(int): string $html */
     #[DataProvider('costlyForParsers')]
-    public function test_input_built_against_the_parsers_costs_linear_time(string $html): void {
-        $start = self::cpuSeconds();
-        $this->sanitizer->clean($html);
-
-        $this->assertLessThan(3.0, self::cpuSeconds() - $start);
+    public function test_input_built_against_the_parsers_costs_linear_time(callable $html, int $times): void {
+        self::assertLinearTime($times, $html, $this->sanitizer->clean(...));
     }
 
     public function test_many_attributes_keep_the_element_and_the_text(): void {

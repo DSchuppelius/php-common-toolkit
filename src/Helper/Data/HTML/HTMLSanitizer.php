@@ -41,6 +41,9 @@ final class HTMLSanitizer {
     /** Davon ohne Benutzerangabe: `https://bank.example@boese.example` führt zu boese.example. */
     private const SCHEMES_WITHOUT_USER = ['http', 'https', 'ws', 'wss'];
 
+    /** Tiefer schachtelt der Text für libxml2 nicht: Es hört sonst auf zu lesen und sucht je Endtag in allen offenen Elementen. */
+    private const LEGACY_DEPTH = 250;
+
     private DOMDocument $out;
 
     public function __construct(private readonly HTMLSanitizerPolicy $policy = new HTMLSanitizerPolicy) {}
@@ -48,7 +51,8 @@ final class HTMLSanitizer {
     /**
      * Bereinigtes HTML; leer, wenn kein sichtbarer Text bleibt.
      *
-     * @throws DocumentLimitExceededException Wenn die Eingabe mehr Byte (`bytes`) oder Tags (`structure`) hat als die Policy erlaubt.
+     * @throws DocumentLimitExceededException Wenn die Eingabe mehr Byte (`bytes`) oder Tags (`structure`) hat als die Policy erlaubt
+     *                                        oder libxml2 sie wegen ihrer Schachtelung nicht zu Ende liest (`depth`).
      */
     public function clean(?string $html): string {
         $html = (string) $html;
@@ -115,6 +119,8 @@ final class HTMLSanitizer {
     /**
      * Liest das Fragment in einen Body; NUL-Bytes fallen weg, ungültiges UTF-8
      * wird U+FFFD – beides wie im HTML5-Parser, damit libxml2 dasselbe sieht.
+     *
+     * @throws DocumentLimitExceededException Statt eines Teilergebnisses.
      */
     private function parse(string $html): ?DOMElement {
         $html = str_replace("\0", '', $html);
@@ -122,26 +128,41 @@ final class HTMLSanitizer {
             $html = (string) UConverter::transcode($html, 'UTF-8', 'UTF-8');
         }
         $html = HTMLParserGuard::capAttributes($html);
-        $document = '<!DOCTYPE html><html><head></head><body>' . $html . '</body></html>';
-
         if (class_exists(\Dom\HTMLDocument::class, false) && HTMLParserGuard::suitsHtml5($html)) {
-            return $this->parseHtml5($document);
+            return $this->parseHtml5('<!DOCTYPE html><html><head></head><body>' . $html . '</body></html>');
         }
 
-        // libxml2 rät die Kodierung; als ASCII mit Zeichenreferenzen gibt es nichts zu raten.
-        // PARSEHUGE hebt die Tiefengrenze 256 auf, hinter der libxml2 den Rest still verwirft;
-        // die Größe ist oben schon begrenzt.
-        $legacy = new DOMDocument;
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $legacy->loadHTML(mb_encode_numericentity($document, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8'), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_PARSEHUGE);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+        // Hinter `</body>` liest libxml2 außerhalb des Bodys weiter, hinter `</html>` gar nicht mehr.
+        $html = preg_replace('~</(?:body|html)(?:>|[\t\n\f\r\x20/][^>]*+(*SKIP)>)~i', '<!---->', $html) ?? $html;
+        // Unterhalb von maxDepth zählt nur der Text; begrenzt wird deutlich tiefer.
+        $limit = max(self::LEGACY_DEPTH, $this->policy->maxDepth + 10);
+        $legacy = self::loadLegacy('<!DOCTYPE html><html><head></head><body>' . HTMLDepthLimiter::limit($html, $limit, $this->policy->dropped) . '</body></html>');
+        if ($legacy === null) {
+            throw new DocumentLimitExceededException('HTML ist zu tief verschachtelt und wird nicht gelesen.', DocumentLimitExceededException::KIND_DEPTH, $limit);
         }
         $body = $legacy->getElementsByTagName('body')->item(0);
 
         return $body instanceof DOMElement ? $body : null;
+    }
+
+    /**
+     * Liest mit libxml2; `null`, wenn es vor dem Ende aufgibt. PARSEHUGE hebt
+     * die Tiefengrenze von 256 an (bis 2.13 ganz auf, danach auf 2048), die
+     * Größe ist schon begrenzt. libxml2 rät die Kodierung; als ASCII mit
+     * Zeichenreferenzen gibt es nichts zu raten.
+     */
+    private static function loadLegacy(string $document): ?DOMDocument {
+        $legacy = new DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $legacy->loadHTML(mb_encode_numericentity($document, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8'), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_PARSEHUGE);
+
+            return HTMLParserGuard::aborted() ? null : $legacy;
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
     }
 
     /**

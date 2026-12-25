@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Tests\Parsers;
 
 use CommonToolkit\Entities\HTML\{Document, Element};
+use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Parsers\HTMLDocumentParser;
 use Tests\Contracts\BaseTestCase;
 
@@ -239,6 +240,41 @@ HTML;
 
         // Text-Nodes werden nicht als Elemente zurückgegeben
         $this->assertEmpty($elements);
+    }
+
+    /** Bei Tiefe 256 hört libxml2 auf zu lesen und meldet trotzdem Erfolg. */
+    public function test_deep_nesting_hides_nothing(): void {
+        $link = '<a href="https://beispiel.test/%s"><b>Text</b> %1$s</a>';
+        $html = '<a name="offen">' . str_repeat('<div>', 3_000) . sprintf($link, 'innen') . str_repeat('</div>', 3_000) . sprintf($link, 'danach');
+
+        $links = array_slice(HTMLDocumentParser::querySelectorAll($html, 'a'), 1);
+
+        $this->assertSame(['Text innen', 'Text danach'], array_map(static fn (Element $element): string => $element->getText(), $links));
+        $this->assertSame('https://beispiel.test/danach', $links[1]->getAttribute('href'));
+        $this->assertStringEndsWith('danach', HTMLDocumentParser::extractText($html));
+        $this->assertFalse(HTMLDocumentParser::isValid($html));
+    }
+
+    /** Je nach Fassung von libxml2 endet das Skript an einem fremden Endtag; ein Teilergebnis gibt es nie. */
+    public function test_an_incomplete_tree_is_never_returned(): void {
+        $html = str_repeat('<noscript><legend><script></blockquote>', 3_000) . '</script><a href="https://beispiel.test/">danach</a>';
+
+        try {
+            $this->assertCount(1, HTMLDocumentParser::querySelectorAll($html, 'a'));
+        } catch (DocumentLimitExceededException $e) {
+            $this->assertSame(DocumentLimitExceededException::KIND_DEPTH, $e->getKind());
+        }
+    }
+
+    public function test_error_handling_of_the_caller_is_kept(): void {
+        $previous = libxml_use_internal_errors(true);
+        try {
+            HTMLDocumentParser::parseString(self::SAMPLE_HTML);
+            HTMLDocumentParser::isValid(self::SAMPLE_HTML);
+            $this->assertTrue(libxml_use_internal_errors(true));
+        } finally {
+            libxml_use_internal_errors($previous);
+        }
     }
 
     public function test_get_text_keeps_text_between_child_elements(): void {

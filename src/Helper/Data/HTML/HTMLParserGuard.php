@@ -13,7 +13,8 @@ declare(strict_types=1);
 namespace CommonToolkit\Helper\Data\HTML;
 
 /**
- * Hält Eingaben von den HTML-Parsern fern, an denen sie quadratisch rechnen.
+ * Hält Eingaben von den HTML-Parsern fern, an denen sie quadratisch rechnen
+ * oder den Rest des Dokuments weglassen.
  *
  * Der HTML5-Parser sucht je Blockelement in allen offenen Elementen und baut
  * in jedem neuen Absatz alle noch offenen Formate nach; 16 KB kosteten so 17 s
@@ -21,7 +22,11 @@ namespace CommonToolkit\Helper\Data\HTML;
  * Elements. Geschätzt wird am Text und im Zweifel zu hoch: Ein Endtag zählt
  * nur, wenn es das zuletzt geöffnete Element schließt.
  *
- * @internal Baustein von {@see HTMLSanitizer}.
+ * libxml2 hört ohne `LIBXML_PARSEHUGE` bei Tiefe 256 auf zu lesen, ab 2.14 mit
+ * dem Schalter bei 2048; `loadHTML()` meldet trotzdem Erfolg. Wer lädt, fragt
+ * {@see aborted()} und liest dann den Text aus {@see HTMLDepthLimiter}.
+ *
+ * @internal Baustein von {@see HTMLSanitizer} und {@see \CommonToolkit\Parsers\HTMLDocumentParser}.
  */
 final class HTMLParserGuard {
     /** So viele Attribute liest ein Parser höchstens je Element. */
@@ -36,8 +41,14 @@ final class HTMLParserGuard {
     /** Bis zu so vielen Tags lohnt keine Schätzung. */
     private const ALWAYS_FINE = 300;
 
-    /** Elemente ohne Inhalt und `p`, das sich selbst schließt: Sie verschachteln nicht. */
-    private const NEVER_NESTED = ['p', 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
+    /** Elemente ohne Inhalt, `p`, das sich selbst schließt, und die Hülle: Sie verschachteln nicht. */
+    public const NEVER_NESTED = [
+        'html', 'head', 'body', 'p', 'area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input',
+        'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+    ];
+
+    /** Elemente, deren Inhalt der HTML5-Tokenizer nicht als Tags liest. */
+    public const RAW_TEXT = 'script|style|title|textarea|xmp|iframe|noembed|noframes';
 
     private const FORMATS = ['a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', 'strike', 'strong', 'tt', 'u'];
 
@@ -79,12 +90,7 @@ final class HTMLParserGuard {
             return false;
         }
 
-        $attributes = '(?:' . self::ATTRIBUTE . ')*+[\t\n\f\r\x20/]*+>';
-        $token = '~<!--(?:-?>|.*?(?:--!?>|\z))'
-            . '|<(?:[!?]|/(?![a-z]))[^>]*+'
-            . '|<(script|style|title|textarea|xmp|iframe|noembed|noframes)(?=[\t\n\f\r\x20/>])' . $attributes . '(.*?)(?:</\1(?=[\t\n\f\r\x20/>])|\z)'
-            . '|<(/?)([a-z][^\t\n\f\r\x20/>]*+)(?:' . $attributes . ')?+~is';
-
+        $token = self::tokenPattern(self::RAW_TEXT);
         $open = [];
         $formats = $reopened = $offset = 0;
         while (($found = preg_match($token, $html, $match, PREG_OFFSET_CAPTURE, $offset)) === 1) {
@@ -115,5 +121,35 @@ final class HTMLParserGuard {
         }
 
         return $found === 0;
+    }
+
+    /**
+     * Hat libxml2 beim letzten Laden aufgegeben? Verlangt interne
+     * Fehlerbehandlung; der Baum ist dann nur ein Anfang des Dokuments.
+     */
+    public static function aborted(): bool {
+        foreach (libxml_get_errors() as $error) {
+            if ($error->level === LIBXML_ERR_FATAL) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Ein Kommentar, ein Rohtext-Element samt Inhalt (Gruppen 1 und 2) oder
+     * ein Tag (3 = Schrägstrich, 4 = Name, 5 = Zeichen vor `>`, etwa `/`).
+     * `<script/>` ist im HTML5-Standard trotz Schrägstrich offen, für libxml2 leer.
+     */
+    public static function tokenPattern(string $rawText, bool $emptyElements = false): string {
+        $attributes = '(?:' . self::ATTRIBUTE . ')*+';
+        $space = '[\t\n\f\r\x20/]';
+        $open = $emptyElements ? '(?<!/)>' : '>';
+
+        return '~<!--(?:-?>|.*?(?:--!?>|\z))'
+            . '|<(?:[!?]|/(?![a-z]))[^>]*+'
+            . "|<($rawText)(?=$space|>)$attributes$space*+$open(.*?)(?:</\\1(?=$space|>)|\\z)"
+            . "|<(/?)([a-z][^\\t\\n\\f\\r\\x20/>]*+)(?:$attributes($space*+)>)?+~is";
     }
 }
