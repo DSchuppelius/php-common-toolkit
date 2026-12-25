@@ -132,11 +132,10 @@ final class HTMLSanitizer {
             return $this->parseHtml5('<!DOCTYPE html><html><head></head><body>' . $html . '</body></html>');
         }
 
-        // Hinter `</body>` liest libxml2 außerhalb des Bodys weiter, hinter `</html>` gar nicht mehr.
-        $html = preg_replace('~</(?:body|html)(?:>|[\t\n\f\r\x20/][^>]*+(*SKIP)>)~i', '<!---->', $html) ?? $html;
+        $html = HTMLParserGuard::openDocumentEnd($html . '</body></html>');
         // Unterhalb von maxDepth zählt nur der Text; begrenzt wird deutlich tiefer.
         $limit = max(self::LEGACY_DEPTH, $this->policy->maxDepth + 10);
-        $legacy = self::loadLegacy('<!DOCTYPE html><html><head></head><body>' . HTMLDepthLimiter::limit($html, $limit, $this->policy->dropped) . '</body></html>');
+        $legacy = self::loadLegacy('<!DOCTYPE html><html><head></head><body>' . HTMLDepthLimiter::limit($html, $limit, $this->policy->dropped));
         if ($legacy === null) {
             throw new DocumentLimitExceededException('HTML ist zu tief verschachtelt und wird nicht gelesen.', DocumentLimitExceededException::KIND_DEPTH, $limit);
         }

@@ -28,10 +28,7 @@ namespace CommonToolkit\Helper\Data\HTML;
  * @internal Baustein von {@see HTMLSanitizer} und {@see \CommonToolkit\Parsers\HTMLDocumentParser}.
  */
 final class HTMLDepthLimiter {
-    /** Seit dieser Fassung zerlegt libxml2 den Text wie im HTML5-Standard. */
-    private const HTML5_TOKENIZER = 21400;
-
-    /** Leere Elemente, die davor noch als offen galten. */
+    /** Leere Elemente, die vor {@see HTMLParserGuard::HTML5_TOKENIZER} noch als offen galten. */
     private const ONCE_NESTED = ['bgsound', 'embed', 'keygen', 'source', 'track', 'wbr'];
 
     /** Ein Endtag wirkt nicht über ein offenes Element höheren Rangs hinweg. */
@@ -88,7 +85,7 @@ final class HTMLDepthLimiter {
             return $html;
         }
         // Davor waren nur Skript und Stil Rohtext, `plaintext` ein gewöhnliches Element.
-        $html5 = LIBXML_VERSION >= self::HTML5_TOKENIZER;
+        $html5 = LIBXML_VERSION >= HTMLParserGuard::HTML5_TOKENIZER;
         $token = HTMLParserGuard::tokenPattern($html5 ? HTMLParserGuard::RAW_TEXT : 'script|style', emptyElements: true);
 
         $result = '';
@@ -121,7 +118,7 @@ final class HTMLDepthLimiter {
     /** @return array{string, bool} Einzufügender Text davor und ob das Tag bleibt. */
     private function startTag(string $name): array {
         $empty = $name !== 'p' && in_array($name, HTMLParserGuard::NEVER_NESTED, true);
-        if ($empty && (LIBXML_VERSION >= self::HTML5_TOKENIZER || !in_array($name, self::ONCE_NESTED, true))) {
+        if ($empty && (LIBXML_VERSION >= HTMLParserGuard::HTML5_TOKENIZER || !in_array($name, self::ONCE_NESTED, true))) {
             return ['', true];
         }
         while ($this->open !== [] && in_array($this->open[count($this->open) - 1], self::CLOSES[$name] ?? [], true)) {

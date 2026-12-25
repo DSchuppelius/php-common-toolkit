@@ -255,6 +255,21 @@ HTML;
         $this->assertFalse(HTMLDocumentParser::isValid($html));
     }
 
+    public function test_content_behind_the_end_of_the_document_is_read(): void {
+        $script = 'document.write("</body></html>x");';
+        $html = str_replace('</body>', "<script>$script</script></body>", self::SAMPLE_HTML);
+        $this->assertEquals(HTMLDocumentParser::parseString($html), HTMLDocumentParser::parseString($html . "\n"));
+
+        $links = HTMLDocumentParser::querySelectorAll($html . '<p><a href="https://beispiel.test/">Hinweis</a></p>', 'a');
+        $this->assertSame(['Link', 'Hinweis'], array_map(static fn (Element $element): string => $element->getText(), $links));
+
+        $body = HTMLDocumentParser::parseString($html . '<p>Hinweis</p>');
+        $this->assertSame('main-body', HTMLDocumentParser::querySelector($html . '<p>Hinweis</p>', 'body')?->getAttribute('class'));
+        $this->assertStringContainsString('<p>Hinweis</p>', $body->render());
+        // Ältere Fassungen von libxml2 beenden das Skript am ersten Endtag.
+        $this->assertStringContainsString(LIBXML_VERSION >= 21400 ? $script : 'x");</script>', $body->render());
+    }
+
     /** Je nach Fassung von libxml2 endet das Skript an einem fremden Endtag; ein Teilergebnis gibt es nie. */
     public function test_an_incomplete_tree_is_never_returned(): void {
         $html = str_repeat('<noscript><legend><script></blockquote>', 3_000) . '</script><a href="https://beispiel.test/">danach</a>';

@@ -247,6 +247,8 @@ class HTMLDocumentParser {
         $dom = new DOMDocument('1.0', 'UTF-8');
         $dom->preserveWhiteSpace = false;
 
+        $html = HTMLParserGuard::openDocumentEnd($html);
+
         // HTML5-kompatibles Laden mit UTF-8 Unterstützung
         // Füge Meta-Charset hinzu, falls nicht vorhanden, um UTF-8 korrekt zu handhaben
         if (stripos($html, '<meta') === false || stripos($html, 'charset') === false) {

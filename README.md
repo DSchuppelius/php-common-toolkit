@@ -960,8 +960,8 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
   Sanitizer extrem verschachteltes HTML mit libxml2; ein Tag endet nach 200 Attributen.
 - `HTMLSanitizer` und `HTMLDocumentParser` verlieren keinen Inhalt mehr hinter tiefer Verschachtelung, bei der libxml2 je
   nach Fassung ab 256 oder 2048 Ebenen still aufhört zu lesen. Gibt es trotzdem auf, kommt eine
-  `DocumentLimitExceededException` (`depth`) statt eines Teilergebnisses. Der Sanitizer liest auch unter PHP 8.2 und 8.3
-  weiter, was hinter `</body>` oder `</html>` steht.
+  `DocumentLimitExceededException` (`depth`) statt eines Teilergebnisses. Beide lesen auch, was hinter `</body>` oder
+  `</html>` steht, etwa einen angehängten Hinweis.
 - **Verhaltensänderung CSV:** Eine nach RFC 4180 gültige Zeile wird auch so gelesen (`""";a"` ist `";a`), erst danach
   greift die Toleranz für mehrfach umwickelte Felder. Meldungen nennen Zeile, Lage und Länge statt des Inhalts. Neu:
   `CSVDocumentParser::fromStringWithLiteralQuotes()` und `$literalQuotes` an `parseLineToFields()`/`parseLineToValues()`

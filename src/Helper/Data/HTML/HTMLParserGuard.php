@@ -29,6 +29,9 @@ namespace CommonToolkit\Helper\Data\HTML;
  * @internal Baustein von {@see HTMLSanitizer} und {@see \CommonToolkit\Parsers\HTMLDocumentParser}.
  */
 final class HTMLParserGuard {
+    /** Seit dieser Fassung zerlegt libxml2 den Text wie im HTML5-Standard. */
+    public const HTML5_TOKENIZER = 21400;
+
     /** So viele Attribute liest ein Parser höchstens je Element. */
     public const MAX_ATTRIBUTES = 200;
 
@@ -121,6 +124,25 @@ final class HTMLParserGuard {
         }
 
         return $found === 0;
+    }
+
+    /**
+     * Nimmt `</body>` und `</html>` heraus, wenn danach noch etwas kommt, etwa
+     * ein angehängter Hinweis: Hinter `</body>` liest libxml2 außerhalb des
+     * Bodys weiter, hinter `</html>` gar nicht mehr. Der HTML5-Parser liest
+     * den Rest in den Body. Ältere Fassungen beenden auch ein Skript am ersten
+     * Endtag; für sie fallen die Tags dort ebenfalls weg.
+     */
+    public static function openDocumentEnd(string $html): string {
+        if (preg_match('~</(?:body|html)(?=[\t\n\f\r\x20/>])[^>]*+(*SKIP)>\s*+(?!</(?:body|html)[\t\n\f\r\x20/>])(?=.)~is', $html) !== 1) {
+            return $html;
+        }
+
+        return preg_replace_callback(
+            self::tokenPattern(LIBXML_VERSION >= self::HTML5_TOKENIZER ? self::RAW_TEXT : '(?!)'),
+            static fn (array $match): string => ($match[3] ?? '') !== '' && in_array(strtolower($match[4]), ['body', 'html'], true) ? '<!---->' : $match[0],
+            $html,
+        ) ?? $html;
     }
 
     /**
