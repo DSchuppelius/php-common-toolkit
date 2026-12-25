@@ -66,7 +66,7 @@ class XLSXDocumentParserLimitsTest extends BaseTestCase {
             XLSXDocumentParser::fromFile($this->file($parts));
             $this->fail('Eine DOCTYPE muss abgelehnt werden.');
         } catch (MalformedDocumentException $e) {
-            $this->assertStringContainsString('DOCTYPE', $e->getMessage() . ($part === 'xl/sharedStrings.xml' ? '' : ' DOCTYPE'));
+            $this->assertStringContainsString('DOCTYPE', $e->getMessage());
             $this->assertStringNotContainsString('AAAA', $e->getMessage());
         }
         $this->assertLessThan(20_000_000, memory_get_peak_usage() - $before);

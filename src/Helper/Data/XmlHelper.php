@@ -86,17 +86,36 @@ class XmlHelper extends HelperAbstract {
             libxml_use_internal_errors($useInternalErrors);
         }
 
+        // Neuere Fassungen von libxml2 brechen bei vielen Entities schon das Laden ab; der Grund bleibt die DOCTYPE.
+        if ($loaded ? self::declaresEntities($document) : self::hasDoctype($xml, true)) {
+            throw new MalformedDocumentException('XML-Dokument mit Entity-Deklarationen in der DOCTYPE wird nicht gelesen');
+        }
+        if (!$allowDoctype && ($loaded ? $document->doctype !== null : self::hasDoctype($xml))) {
+            throw new MalformedDocumentException('XML-Dokument mit DOCTYPE wird nicht gelesen');
+        }
         if (!$loaded) {
             throw new MalformedDocumentException('Ungültiges XML-Dokument: ' . ($errors[0] ?? 'Unbekannter Fehler'));
         }
-        if (self::declaresEntities($document)) {
-            throw new MalformedDocumentException('XML-Dokument mit Entity-Deklarationen in der DOCTYPE wird nicht gelesen');
-        }
-        if (!$allowDoctype && $document->doctype !== null) {
-            throw new MalformedDocumentException('XML-Dokument mit DOCTYPE wird nicht gelesen');
-        }
 
         return $errors;
+    }
+
+    /**
+     * Steht vor dem Wurzelelement eine DOCTYPE? Eine Textsuche im Vorspann, um
+     * einen gescheiterten Ladeversuch zu begründen; als Schutz taugt sie nicht,
+     * weil sie nicht jede Kodierung liest ({@see loadUntrusted()}).
+     *
+     * @param string $xml Der XML-Text; sein Anfang genügt
+     * @param bool $withEntities Nur eine DOCTYPE mit Entity-Deklarationen zählt
+     */
+    public static function hasDoctype(string $xml, bool $withEntities = false): bool {
+        $start = str_replace("\0", '', substr($xml, 0, 1 << 20));
+        $misc = '<\?(?:.*?\?>|.*+\z)|<!--(?:.*?-->|.*+\z)';
+        $literal = '"[^"]*+"|\'[^\']*+\'';
+        $doctype = "(?:[^\\[>\"']++|$literal)*+(?:\\[(?:[^\\]\"'<]++|$literal|$misc|<)*+)?+";
+
+        return preg_match("~^(?:\\xEF\\xBB\\xBF|\\xFF\\xFE|\\xFE\\xFF)?+(?:\\s++|$misc)*+<!DOCTYPE$doctype~s", $start, $match) === 1
+            && (!$withEntities || str_contains($match[0], '<!ENTITY'));
     }
 
     /** Deklariert die DOCTYPE eines geladenen Dokuments Entities (auch Parameter-Entities)? */

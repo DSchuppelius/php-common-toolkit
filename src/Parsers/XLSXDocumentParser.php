@@ -705,6 +705,10 @@ class XLSXDocumentParser extends HelperAbstract {
 
             $error = libxml_get_last_error();
             if ($error !== false && $error->level === LIBXML_ERR_FATAL) {
+                // Neuere Fassungen von libxml2 lesen voraus und brechen vor dem Knoten der DOCTYPE ab.
+                if (XmlHelper::hasDoctype((string) file_get_contents($path, false, null, 0, 65536))) {
+                    $this->rejectDoctype();
+                }
                 $this->rejectEntry($name, 'kein gültiges XML, Zeile ' . $error->line);
             }
 
@@ -751,6 +755,16 @@ class XLSXDocumentParser extends HelperAbstract {
     }
 
     /**
+     * @throws MalformedDocumentException
+     */
+    private function rejectDoctype(): never {
+        $message = "XLSX-Datei mit DOCTYPE wird nicht gelesen (Datei {$this->archiveName})";
+        self::logError($message);
+
+        throw new MalformedDocumentException($message, $this->archiveName);
+    }
+
+    /**
      * Nächster Knoten. OOXML kennt keine DOCTYPE; mit ihr kämen Entities, die
      * wenige Byte auf Gigabyte vervielfachen.
      *
@@ -766,10 +780,7 @@ class XLSXDocumentParser extends HelperAbstract {
             return false;
         }
         if ($reader->nodeType === XMLReader::DOC_TYPE) {
-            $message = "XLSX-Datei mit DOCTYPE wird nicht gelesen (Datei {$this->archiveName})";
-            self::logError($message);
-
-            throw new MalformedDocumentException($message, $this->archiveName);
+            $this->rejectDoctype();
         }
 
         return true;

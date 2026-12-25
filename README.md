@@ -950,14 +950,18 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 ### 2.26.0 — Lesen in linearer Zeit, eine Ladestelle für fremdes XML
 
 - Neu: `XmlHelper::loadUntrusted()` lädt fremdes XML in ein vorhandenes `DOMDocument`, weist Entity-Deklarationen und
-  ohne `$allowDoctype` jede DOCTYPE ab und meldet Fehler mit Zeile; dazu `declaresEntities()` und `validateSchema()`.
-  Alle XML-Leser des Toolkits gehen darüber. Eine DOCTYPE ohne Entities (RSS 0.91, Property-Listen, BMEcat) bleibt dort
-  lesbar, und der libxml-Fehlermodus des Aufrufers bleibt stehen.
+  ohne `$allowDoctype` jede DOCTYPE ab und meldet Fehler mit Zeile; dazu `declaresEntities()`, `hasDoctype()` und
+  `validateSchema()`. Alle XML-Leser des Toolkits gehen darüber. Eine DOCTYPE ohne Entities (RSS 0.91, Property-Listen,
+  BMEcat) bleibt dort lesbar, und der libxml-Fehlermodus des Aufrufers bleibt stehen.
 - `XLSXDocumentParser` liest Blätter mit `XMLReader` (**neu benötigt: `ext-xmlreader`**). DOCTYPE, Spalten hinter XFD
   und mehr als fünf Millionen aufgefüllte leere Zellen je Blatt lehnen ab; ein beschädigtes Blatt ist ein Fehler statt
   eines leeren Blatts.
 - `StringHelper::splitTextToArray()`, der CSV-Zerleger und `HTMLSanitizer` rechnen linear. Unter PHP 8.4+ liest der
   Sanitizer extrem verschachteltes HTML mit libxml2; ein Tag endet nach 200 Attributen.
+- `HTMLSanitizer` und `HTMLDocumentParser` verlieren keinen Inhalt mehr hinter tiefer Verschachtelung, bei der libxml2 je
+  nach Fassung ab 256 oder 2048 Ebenen still aufhört zu lesen. Gibt es trotzdem auf, kommt eine
+  `DocumentLimitExceededException` (`depth`) statt eines Teilergebnisses. Der Sanitizer liest auch unter PHP 8.2 und 8.3
+  weiter, was hinter `</body>` oder `</html>` steht.
 - **Verhaltensänderung CSV:** Eine nach RFC 4180 gültige Zeile wird auch so gelesen (`""";a"` ist `";a`), erst danach
   greift die Toleranz für mehrfach umwickelte Felder. Meldungen nennen Zeile, Lage und Länge statt des Inhalts. Neu:
   `CSVDocumentParser::fromStringWithLiteralQuotes()` und `$literalQuotes` an `parseLineToFields()`/`parseLineToValues()`

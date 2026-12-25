@@ -89,6 +89,37 @@ class XmlHelperUntrustedTest extends BaseTestCase {
         }
     }
 
+    /** @return iterable<string, array{string, bool, string}> */
+    public static function reasons(): iterable {
+        $entity = '<!DOCTYPE a [<!-- ]> --><!ELEMENT a (#PCDATA)><!ENTITY e "]>">]>';
+        yield 'viele Entities' => [self::amplifier(), true, 'Entity-Deklarationen in der DOCTYPE'];
+        yield 'viele Entities in UTF-16' => [self::utf16(self::amplifier()), true, 'Entity-Deklarationen in der DOCTYPE'];
+        yield 'Entities, danach kaputt' => ["<?xml version=\"1.0\"?>\n<!-- a -->$entity<a>&e;", true, 'Entity-Deklarationen in der DOCTYPE'];
+        yield 'Entities, danach kaputt, in UTF-16' => [self::utf16("<?xml version=\"1.0\"?>$entity<a>&e;"), false, 'Entity-Deklarationen in der DOCTYPE'];
+        yield 'DOCTYPE, danach kaputt' => ['<!DOCTYPE a><a>', false, 'mit DOCTYPE'];
+        yield 'erlaubte DOCTYPE, danach kaputt' => ['<!DOCTYPE a [<!ELEMENT a ANY>]><a>', true, 'Ungültiges XML-Dokument: '];
+        yield 'DOCTYPE nur im Kommentar' => ['<!-- <!DOCTYPE a [<!ENTITY e "x">]> --><a>', false, 'Ungültiges XML-Dokument: '];
+        yield 'DOCTYPE hinter dem Anfang' => ['<a><!DOCTYPE a [<!ENTITY e "x">]>', false, 'Ungültiges XML-Dokument: '];
+    }
+
+    /** Der Grund hängt nicht davon ab, ob libxml2 schon beim Laden abbricht. */
+    #[DataProvider('reasons')]
+    public function test_the_reason_names_the_doctype(string $xml, bool $allowDoctype, string $reason): void {
+        try {
+            XmlHelper::loadUntrusted(new DOMDocument, $xml, 0, $allowDoctype);
+            $this->fail('nicht abgelehnt');
+        } catch (MalformedDocumentException $e) {
+            $this->assertStringContainsString($reason, $e->getMessage());
+            $this->assertStringNotContainsString('xxxx', $e->getMessage());
+        }
+    }
+
+    public function test_the_search_for_a_doctype_costs_linear_time(): void {
+        foreach (['<!--', '<?a ', '<!DOCTYPE a [<!--', '<!DOCTYPE a [<?', '<!DOCTYPE a "', "<!DOCTYPE a ['"] as $start) {
+            self::assertLinearTime(100_000, static fn (int $n): string => str_repeat($start, $n), static fn (string $xml): bool => XmlHelper::hasDoctype($xml, true));
+        }
+    }
+
     public function test_doctype_without_entities_stays_readable(): void {
         $documents = [
             '<?xml version="1.0"?><!DOCTYPE a PUBLIC "-//Beispiel//DTD A//DE" "http://dtd.example/a.dtd"><a><b>1</b></a>',
