@@ -957,6 +957,9 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
   `DateHelper::FORMAT_STRTOTIME`: kein Format für `date()`.
 - **Verhaltensänderung:** `DateHelper::parseDateTime()` liefert sie in der Zone des Werts statt in UTC, derselbe
   Zeitpunkt. `2026-07-01T00:30` lag in Berlin bisher auf dem 30.06.
+- `DateHelper::parseFlexible()` liest zweistellige Jahre wie `parseDateTime()`: `03.02.26`, `03/02/26`, `03-02-26` und
+  `030226` sind der 3. Februar 2026, bisher kam das Jahr 0026 (oder 0003) heraus. Ein- und dreistellige Jahre sind kein
+  Datum mehr. Vierstellige Jahre und ISO-Angaben liest es wie bisher.
 - `CSV\StringHelper::detectDelimiterByConsistency()` hält ein Dezimalkomma je Zeile nicht mehr für das Trennzeichen,
   wenn ein anderes Zeichen die meisten Zeilen gleich zerlegt.
 - `MediaHelper::transcribeWhisper()` schreibt den gesprochenen Text in kein Protokoll: Whisper läuft mit

@@ -405,11 +405,22 @@ class DateHelper {
     /**
      * Konvertiert einen Datumsstring in ein DateTimeImmutable-Objekt.
      *
+     * Zweistellige Jahre deutet es wie {@see parseDateTime()} (00-69 -> 20xx,
+     * 70-99 -> 19xx) und immer am Ende ("03.02.26", "03/02/26", "03-02-26",
+     * "030226"); bis 2.26.0 ergaben sie das Jahr 0026. Ein- und dreistellige
+     * Jahre sind kein Datum.
+     *
      * @param string $dateString Der Datumsstring, der konvertiert werden soll.
      * @return DateTimeImmutable|null Das konvertierte DateTimeImmutable-Objekt oder null bei ungültigem Format.
      */
     public static function parseFlexible(string $dateString): ?DateTimeImmutable {
-        $format = self::getValidDateFormat($dateString);
+        if (preg_match('#^\d{1,2}([./-])\d{1,2}\1(\d{1,3})$#', $dateString, $parts) === 1) {
+            $format = self::yearFormatChar($parts[2]) === null ? null : self::getValidDateFormat($dateString, ['d' . $parts[1] . 'm' . $parts[1] . 'y']);
+        } elseif (preg_match('/^\d{6}$/', $dateString) === 1) {
+            $format = self::getValidDateFormat($dateString, ['dmy']);
+        } else {
+            $format = self::getValidDateFormat($dateString);
+        }
         if ($format !== null) {
             $dt = DateTime::createFromFormat($format, $dateString);
             if ($dt !== false) {
