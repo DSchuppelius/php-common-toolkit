@@ -25,8 +25,11 @@ use InvalidArgumentException;
 final class RecurrenceRule {
     private const WEEKDAYS = ['MO' => 1, 'TU' => 2, 'WE' => 3, 'TH' => 4, 'FR' => 5, 'SA' => 6, 'SU' => 7];
 
-    /** Periods evaluated per call; with $windowStart they count from there. */
-    private const MAX_PERIODS = 10000;
+    /**
+     * Zeiträume ohne Termin je Aufruf, als Schutz vor Regeln, die nie treffen.
+     * Reicht bei „jeden Sonntag“ als Tagesregel für über 125 Jahre ab DTSTART.
+     */
+    private const MAX_EMPTY_PERIODS = 40000;
 
     /** Distinct values read per BY list; every period evaluates all of them. */
     private const MAX_LIST = 400;
@@ -45,6 +48,7 @@ final class RecurrenceRule {
         private readonly int $interval,
         private readonly ?int $count,
         private readonly ?DateTimeImmutable $until,
+        private readonly bool $untilIsLocal,
         private readonly array $byDay,
         private readonly array $byMonthDay,
         private readonly array $byMonth,
@@ -73,6 +77,7 @@ final class RecurrenceRule {
             }
         }
         $until = null;
+        $m = [];
         if (isset($parts['UNTIL']) && preg_match('/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/', $parts['UNTIL'], $m) === 1) {
             $time = ($m[4] ?? '') !== '' ? sprintf('%s:%s:%s', $m[4], $m[5] ?? '00', $m[6] ?? '00') : '23:59:59';
             $until = new DateTimeImmutable("{$m[1]}-{$m[2]}-{$m[3]} {$time}", new DateTimeZone('UTC'));
@@ -83,6 +88,7 @@ final class RecurrenceRule {
             interval: min(self::MAX_INTERVAL, max(1, (int) ($parts['INTERVAL'] ?? 1))),
             count: isset($parts['COUNT']) ? max(0, (int) $parts['COUNT']) : null,
             until: $until,
+            untilIsLocal: ($m[7] ?? '') === '',
             byDay: $byDay,
             byMonthDay: array_map('intval', self::list($parts['BYMONTHDAY'] ?? '')),
             byMonth: array_map('intval', self::list($parts['BYMONTH'] ?? '')),
@@ -100,8 +106,16 @@ final class RecurrenceRule {
         return $this->count;
     }
 
+    /** End of the series; without `Z` the wall-clock time of DTSTART, given as UTC. */
     public function getUntil(): ?DateTimeImmutable {
         return $this->until;
+    }
+
+    /** UNTIL ohne `Z` ist Ortszeit in der Zone von DTSTART (RFC 5545 §3.3.10). */
+    private function untilFor(DateTimeImmutable $start): ?DateTimeImmutable {
+        return $this->until !== null && $this->untilIsLocal
+            ? new DateTimeImmutable($this->until->format('Y-m-d H:i:s'), $start->getTimezone())
+            : $this->until;
     }
 
     public function __toString(): string {
@@ -122,18 +136,21 @@ final class RecurrenceRule {
         $out = [$start];
         $generated = 1;
         $periodStart = $this->periodStart($start);
+        $until = $this->untilFor($start);
         $first = $windowStart !== null && $this->count === null ? $this->periodBefore($periodStart, $windowStart) : 0;
-        for ($period = $first; $period < $first + self::MAX_PERIODS && count($out) < $max; $period++) {
+        $empty = 0;
+        for ($period = $first; $empty < self::MAX_EMPTY_PERIODS && count($out) < $max; $period++) {
             $from = $this->advance($periodStart, $period);
-            if ($from > $windowEnd || ($this->until !== null && $from > $this->until)) {
+            if ($from > $windowEnd || ($until !== null && $from > $until)) {
                 return $out;
             }
+            $found = $generated;
             $candidates = $this->candidates($from, $start);
             foreach ($candidates as $candidate) {
                 if ($candidate <= $start) {
                     continue;
                 }
-                if (($this->until !== null && $candidate > $this->until) || $candidate > $windowEnd
+                if (($until !== null && $candidate > $until) || $candidate > $windowEnd
                     || ($this->count !== null && $generated >= $this->count)) {
                     return $out;
                 }
@@ -142,6 +159,9 @@ final class RecurrenceRule {
                 if (count($out) >= $max) {
                     return $out;
                 }
+            }
+            if ($generated === $found) {
+                $empty++;
             }
         }
 

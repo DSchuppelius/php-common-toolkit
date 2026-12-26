@@ -517,4 +517,81 @@ class DateHelperTest extends BaseTestCase {
             date_default_timezone_set($previous);
         }
     }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function isoLikeValues(): iterable {
+        foreach ([
+            '2024-02-30', '2024-06-31', '2023-02-29', '0000-00-00', '0000-00-00 00:00:00', '2024-02-30T10:00:00Z',
+            '2024-01-01 24:00:00', '2024-01-01 10:00:60',
+            '2024-01-01 tomorrow', '2024-01-01 +1 week', '2024-01-01 next year', '2024-01-01 1 day ago', '2024-01-01 Monday',
+            '2024-01-01 10:00 yesterday', '2024-01-01 +0 days', '2024-01-01 noon', '2024-01-01 today', '2024-01-01 now', '2024-01-01 1999',
+        ] as $value) {
+            yield $value => [$value, false];
+        }
+        foreach ([
+            '2024-02-29', '2024-01-01T10:00:00Z', '2024-01-01T10:00:00.123456789Z', '2024-01-01 10:00:00.5', '2024-01-01T10:00', '2024-01-01 9:05',
+            '2024-01-01 10:00 PM', '2024-01-01 10:00:00 CET', '2024-01-01 10:00:00 Europe/Berlin', '2024-01-01 10:00:00 +0000 UTC', '2024-01-01+02:00',
+        ] as $value) {
+            yield $value => [$value, true];
+        }
+    }
+
+    #[DataProvider('isoLikeValues')]
+    public function test_overflow_and_relative_parts_are_no_date(string $value, bool $expected): void {
+        $this->assertSame($expected, DateHelper::isDateTime($value));
+        $this->assertSame($expected ? substr($value, 0, 10) : null, DateHelper::parseDateTime($value)?->format('Y-m-d'));
+    }
+
+    public function test_is_date_time_with_format_rejects_overflow(): void {
+        foreach ([
+            ['31.02.2024', 'd.m.Y'], ['2024-02-31', 'Y-m-d'], ['2024-13-01', 'Y-m-d'], ['01.02.24', 'd.m.Y'], ['24-01-02', 'Y-m-d'],
+            ['2024-01-01 24:30', 'Y-m-d H:i'], ['2024-01-01 tomorrow', 'Y-m-d'], ['31.02.2024', '!d.m.Y'], ['', 'Y-m-d'],
+        ] as [$value, $format]) {
+            $this->assertFalse(DateHelper::isDateTime($value, $format), "$value als $format");
+        }
+        foreach ([
+            ['29.02.2024', 'd.m.Y'], ['1.2.2024', 'd.m.Y'], ['1.2.2024', 'j.n.Y'], ['01.02.24', 'd.m.y'], ['2024-01-01', '!Y-m-d'],
+            ['2024-01-01T10:00:00Z', DATE_ATOM], ['2024-01-01 10:00:00.5', 'Y-m-d H:i:s.u'], ['0024-01-02', 'Y-m-d'],
+        ] as [$value, $format]) {
+            $this->assertTrue(DateHelper::isDateTime($value, $format), "$value als $format");
+        }
+    }
+
+    public function test_country_preference_rejects_overflow(): void {
+        $this->assertNull(DateHelper::parseWithCountryPreference('31.02.2026', CountryCode::Germany));
+        $this->assertNull(DateHelper::parseWithCountryPreference('01.02.026', CountryCode::Germany));
+        $this->assertSame('2026-02-01', DateHelper::parseWithCountryPreference('01.02.2026', CountryCode::Germany)?->format('Y-m-d'));
+        $this->assertSame('2026-02-01', DateHelper::parseWithCountryPreference('2/1/2026', CountryCode::UnitedStatesOfAmerica)?->format('Y-m-d'));
+    }
+
+    public function test_date_without_time_starts_at_midnight(): void {
+        foreach (['2024-05-31', '31.05.2024', '31.05.24', '310524', '20240531'] as $value) {
+            $this->assertSame('2024-05-31 00:00:00.000000', DateHelper::parseFlexible($value)?->format('Y-m-d H:i:s.u'), $value);
+        }
+        foreach (['2024-05-31', '31.05.2024', '31.05.24'] as $value) {
+            $this->assertSame('2024-05-31 00:00:00.000000', DateHelper::parseDateTime($value)?->format('Y-m-d H:i:s.u'), $value);
+            $this->assertSame('2024-05-31 00:00:00.000000', DateHelper::parseWithCountryPreference($value, CountryCode::Germany)?->format('Y-m-d H:i:s.u'), $value);
+        }
+    }
+
+    public function test_two_digit_year_names_the_short_format(): void {
+        $this->assertSame('d.m.y', DateHelper::getValidDateFormat('01.02.24'));
+        $this->assertSame('d/m/y', DateHelper::getValidDateFormat('01/02/24'));
+        $this->assertSame('d-m-y', DateHelper::getValidDateFormat('01-02-24'));
+        $this->assertSame('dmy', DateHelper::getValidDateFormat('010224'));
+        $this->assertSame('d.m.Y', DateHelper::getValidDateFormat('01.02.2024'));
+        $this->assertSame('Ymd', DateHelper::getValidDateFormat('20240201'));
+        $this->assertNull(DateHelper::getValidDateFormat('01.02.24', ['Y-m-d', 'd.m.Y']));
+        $this->assertNull(DateHelper::getValidDateFormat('01.02.024'));
+        $this->assertTrue(DateHelper::isValidDate('01.02.24'));
+    }
+
+    public function test_fix_date_expands_a_two_digit_year(): void {
+        $this->assertSame('01.02.2024', DateHelper::fixDate('1.2.24'));
+        $this->assertSame('31.12.1999', DateHelper::fixDate('31.12.99'));
+        $this->assertSame('01.02.2024', DateHelper::fixDate('1.2.2024 10:30'));
+
+        $this->expectException(InvalidArgumentException::class);
+        DateHelper::fixDate('1.2.024');
+    }
 }

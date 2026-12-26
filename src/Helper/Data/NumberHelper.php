@@ -194,7 +194,7 @@ class NumberHelper {
             // übernimmt danach die DE/US-Erkennung. Hinweis: erwartet eine Betrags-
             // zelle; mehrteilige Werte (z.B. Datumsangaben) sind nicht im Skopus.
             $cleaned = str_replace(' ', '', trim($value));
-            if ($cleaned === '' || !preg_match('/^[+-]?(?=.*\d)[\d.,]+$/', $cleaned)) {
+            if (!preg_match('/^[+-]?(?=.*\d)[\d.,]+$/', $cleaned) || self::normalizeDecimalStringOrNull($cleaned) === null) {
                 return null;
             }
         }
@@ -280,7 +280,8 @@ class NumberHelper {
      *
      * Bei Mehrdeutigkeit (nur ein Trenner mit genau 3 Nachkommastellen) wird
      * Dezimal bevorzugt. Für eindeutige Tausender-Erkennung beide Trenner verwenden
-     * (z.B. "1.234,00" oder "1,234.00").
+     * (z.B. "1.234,00" oder "1,234.00"). Mehrere gleiche Trenner mit Dreiergruppen
+     * sind Tausendertrenner: "1.234.567" und "1,234,567" -> 1234567.
      *
      * Mit CountryCode::Germany wird das deutsche Tausendertrennzeichen-Pattern
      * eindeutig erkannt: 2.000 -> 2000, 1.234.567 -> 1234567, 2.000,50 -> 2000.50.
@@ -547,6 +548,12 @@ class NumberHelper {
         if ($country === CountryCode::Germany && preg_match('/^\d{1,3}(\.\d{3})+(,\d+)?$/', $value)) {
             $value = str_replace('.', '', $value);
             return str_replace(',', '.', $value);
+        }
+
+        // Mehrere gleiche Trenner sind nie Dezimaltrenner; stehen sie zwischen
+        // Dreiergruppen, trennen sie Tausender (1.234.567 und 1,234,567).
+        if (preg_match('/^[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})+$/', $value, $m)) {
+            return str_replace($m[1], '', $value);
         }
 
         // Position von Punkt und Komma finden

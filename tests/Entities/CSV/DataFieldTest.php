@@ -561,4 +561,35 @@ class DataFieldTest extends BaseTestCase {
         $this->assertTrue($field->isQuoted());
         $this->assertSame('Wert', $field->getValue());
     }
+
+    public function test_decoded_value_is_the_cell_content(): void {
+        $this->assertSame('5" Rohr', (new DataField('"5"" Rohr"'))->getDecodedValue());
+        $this->assertSame('"Zur Post"', (new DataField('"""Zur Post"""'))->getDecodedValue());
+        $this->assertSame('60,00', (new DataField('""60,00""'))->getDecodedValue());
+        $this->assertSame('', (new DataField('""""'))->getDecodedValue());
+        $this->assertSame('', (new DataField('"  "'))->getDecodedValue());
+        $this->assertSame(' a ', (new DataField('" a "'))->getDecodedValue());
+        // Ungequotet ist jedes Zeichen Inhalt, die Typerkennung schreibt nichts um.
+        foreach (['5"" Rohr', '1.234,50', 'true', 'false', '1E-3', '99999999999999999999', '+5', "'007", '01.02.2024'] as $text) {
+            $this->assertSame($text, (new DataField(" $text "))->getDecodedValue());
+        }
+
+        // getValue() bleibt die Schreibweise der Datei.
+        $this->assertSame('5"" Rohr', (new DataField('"5"" Rohr"'))->getValue());
+    }
+
+    public function test_replaced_value_is_not_decoded_again(): void {
+        $field = new DataField('"5"" Rohr"');
+        $this->assertSame('A""B', $field->withValue('A""B')->getDecodedValue());
+        $this->assertSame('A""B', $field->withTypedValue('A""B')->getDecodedValue());
+        $this->assertSame('5" Rohr', $field->getDecodedValue());
+
+        $unquoted = $field->withQuoted(false);
+        $this->assertSame('5" Rohr', $unquoted->getDecodedValue());
+        $this->assertSame('5" Rohr', $unquoted->withQuoted(true)->getDecodedValue());
+        $this->assertSame('A B', (new DataField(' A B '))->withQuoted(true)->getDecodedValue());
+
+        $field->setValue('C""D');
+        $this->assertSame('C""D', $field->getDecodedValue());
+    }
 }

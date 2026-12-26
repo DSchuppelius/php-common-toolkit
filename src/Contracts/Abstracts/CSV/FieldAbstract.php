@@ -35,10 +35,13 @@ class FieldAbstract implements FieldInterface {
     private string $trailingWhitespace = '';
     /** @var int Anzahl innerer Leerzeichen bei quoted leeren Feldern (für Round-Trip-Erhaltung) */
     private int $innerPadding = 0;
+    /** @var string|null Enclosure des gelesenen Feldes; null, sobald der Wert ersetzt ist */
+    private ?string $sourceEnclosure;
 
     public function __construct(string $raw, string $enclosure = self::DEFAULT_ENCLOSURE, CountryCode $country = CountryCode::Germany) {
         $this->raw = $raw;
         $this->country = $country;
+        $this->sourceEnclosure = $enclosure;
 
         $this->analyze($raw, $enclosure);
     }
@@ -269,6 +272,9 @@ class FieldAbstract implements FieldInterface {
      * behält seinen Text.
      * Falls kein Original-Format bekannt ist, wird das Country-Format verwendet.
      * Dies ermöglicht Round-Trip-Erhaltung bei CSV-Verarbeitung.
+     *
+     * Ein gequotetes Feld liefert die Schreibweise der Datei zwischen den Enclosures:
+     * `"5"" Rohr"` ergibt `5"" Rohr`. Den Inhalt der Zelle nennt {@see getDecodedValue()}.
      */
     public function getValue(): string {
         if ($this->typedValue instanceof DateTimeImmutable) {
@@ -313,6 +319,21 @@ class FieldAbstract implements FieldInterface {
     }
 
     /**
+     * Gibt den Inhalt der Zelle zurück, wie er in der Datei steht: Ein gequotetes Feld ist nach
+     * RFC 4180 dekodiert (`"5"" Rohr"` ergibt `5" Rohr`), ein ungequotetes behält seinen Text ohne
+     * äußeren Leerraum. Anders als {@see getValue()} schreibt die Typerkennung nichts um
+     * (`1.234,50`, `true`, Nummern mit mehr als 19 Stellen). Ein gesetzter Wert kommt wie bei
+     * {@see getValue()} zurück.
+     */
+    public function getDecodedValue(): string {
+        if ($this->sourceEnclosure === null || $this->raw === null || $this->typedValue === '') {
+            return $this->getValue();
+        }
+
+        return CSVStringHelper::decodeField(trim($this->raw), $this->sourceEnclosure);
+    }
+
+    /**
      * Prüft, ob der Wert eine gültige Ganzzahl ist.
      */
     public function isInt(): bool {
@@ -350,7 +371,7 @@ class FieldAbstract implements FieldInterface {
 
         // Custom Format prüfen
         if ($format && is_string($this->typedValue)) {
-            return DateTimeImmutable::createFromFormat($format, $this->getValue()) !== false;
+            return DateHelper::isDateTime($this->getValue(), $format);
         }
 
         return false;
@@ -361,6 +382,7 @@ class FieldAbstract implements FieldInterface {
      */
     public function setValue(string $value): void {
         $this->raw = null;
+        $this->sourceEnclosure = null;
         $this->originalFormat = null;
 
         if ($this->quoted) {
@@ -388,6 +410,7 @@ class FieldAbstract implements FieldInterface {
     public function withValue(string $newValue): static {
         $clone = clone $this;
         $clone->raw = null;
+        $clone->sourceEnclosure = null;
         $clone->originalFormat = null;
 
         if (!$clone->quoted) {
@@ -410,6 +433,7 @@ class FieldAbstract implements FieldInterface {
     public function withTypedValue(mixed $newValue): static {
         $clone = clone $this;
         $clone->raw = null;
+        $clone->sourceEnclosure = null;
         $clone->originalText = null;
         $clone->typedValue = $newValue;
         return $clone;
@@ -426,9 +450,11 @@ class FieldAbstract implements FieldInterface {
         $clone = clone $this;
         $clone->quoted = $quoted;
 
-        // Bei Wechsel von quoted zu unquoted: Typ-Analyse durchführen
+        // Bei Wechsel von quoted zu unquoted: Typ-Analyse durchführen. Ohne Enclosures
+        // gibt es auch keine verdoppelten mehr, der Wert ist dann der Inhalt.
         if (!$quoted && $this->quoted && is_string($this->typedValue)) {
-            $clone->analyzeUnquotedValue($this->typedValue);
+            $clone->sourceEnclosure = null;
+            $clone->analyzeUnquotedValue($this->getDecodedValue());
         }
 
         return $clone;

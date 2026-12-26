@@ -51,11 +51,12 @@ class HeaderLine extends LineAbstract {
      * Prüft ob eine Spalte mit dem gegebenen Namen existiert.
      */
     public function hasColumn(string $columnName): bool {
-        return in_array($columnName, $this->getColumnNames(), true);
+        return $this->getColumnIndex($columnName) !== null;
     }
 
     /**
-     * Liefert den Index einer Spalte anhand des Namens (erster Treffer).
+     * Liefert den Index einer Spalte anhand des Namens (erster Treffer), in der Schreibweise der
+     * Datei ({@see getColumnNames()}) oder als Inhalt der Zelle ({@see FieldInterface::getDecodedValue()}).
      *
      * @param string $columnName Der Spaltenname
      * @param bool   $normalized Bei true wird tolerant verglichen (BOM entfernt, getrimmt,
@@ -64,15 +65,20 @@ class HeaderLine extends LineAbstract {
      * @return int|null Der 0-basierte Spaltenindex oder null wenn nicht gefunden
      */
     public function getColumnIndex(string $columnName, bool $normalized = false): ?int {
-        $names = $this->getColumnNames();
+        $columnName = $normalized ? StringHelper::normalizeColumnName($columnName) : $columnName;
+        $decoded = static fn (FieldInterface $field): string => $field->getDecodedValue();
 
-        if ($normalized) {
-            $columnName = StringHelper::normalizeColumnName($columnName);
-            $names = array_map(StringHelper::normalizeColumnName(...), $names);
+        foreach ([$this->getColumnNames(), array_map($decoded, $this->fields)] as $names) {
+            if ($normalized) {
+                $names = array_map(StringHelper::normalizeColumnName(...), $names);
+            }
+            $index = array_search($columnName, $names, true);
+            if (is_int($index)) {
+                return $index;
+            }
         }
 
-        $index = array_search($columnName, $names, true);
-        return is_int($index) ? $index : null;
+        return null;
     }
 
     /**

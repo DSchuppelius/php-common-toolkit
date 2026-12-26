@@ -136,13 +136,14 @@ class CSVGenerator extends HelperAbstract {
      * nach RFC 4180 encodiert — bedingtes Quoting bei Trennzeichen/Enclosure/
      * Zeilenumbruch plus Verdopplung eingebetteter Enclosures, unabhängig davon,
      * ob das Feld beim Parsen als quoted markiert war. Gegenstück zum
-     * round-trip-orientierten {@see generateLine()}. Optionale ColumnWidth-
-     * Kürzung wird vor dem Encoden angewandt.
+     * round-trip-orientierten {@see generateLine()}. Ein gelesenes Feld geht mit
+     * seinem Inhalt ein, damit `"5"" Rohr"` nicht doppelt kodiert wird. Optionale
+     * ColumnWidth-Kürzung wird vor dem Encoden angewandt.
      */
     protected function generateLineEncoded(HeaderLine|DataLine $line, string $delimiter, string $enclosure, ?ColumnWidthConfig $config = null, ?HeaderLine $header = null): string {
         $parts = [];
         foreach ($line->getFields() as $index => $field) {
-            $value = $field->getValue();
+            $value = $field->getDecodedValue();
             if ($config !== null) {
                 $columnKey = $this->getColumnKey($header, $index, $config);
                 if ($config->hasWidthConfig($columnKey)) {

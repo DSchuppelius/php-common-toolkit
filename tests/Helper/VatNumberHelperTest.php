@@ -12,6 +12,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\CountryCode;
 use CommonToolkit\Helper\Data\VatNumberHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class VatNumberHelperTest extends BaseTestCase {
@@ -187,6 +188,51 @@ class VatNumberHelperTest extends BaseTestCase {
     public function test_validate_luxembourg_vat_id_with_valid_checksum(): void {
         // Gültige luxemburgische USt-IDs
         $this->assertTrue(VatNumberHelper::validateVatId('LU10000356', true));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: bool}>
+     */
+    public static function strictNumbers(): array {
+        return [
+            // Beispiele aus den UID-Konstruktionsregeln des österreichischen BMF
+            'NL Modulo 11' => ['NL010000446B01', true],
+            'NL Modulo 97' => ['NL123456789B13', true],
+            'NL Modulo 97, Beispiel der Steuerverwaltung' => ['NL000099998B57', true],
+            'NL weder noch' => ['NL123456789B14', false],
+            'NL Endung 00' => ['NL000000012B00', false],
+            // Öffentliche Stellen: Agencia Tributaria, Stadt Madrid, Universidad Complutense
+            'ES Kontrollbuchstabe H' => ['ESQ2826000H', true],
+            'ES Kontrollbuchstabe B' => ['ESP2807900B', true],
+            'ES Kontrollbuchstabe I' => ['ESQ2818014I', true],
+            'ES falscher Kontrollbuchstabe' => ['ESQ2826000I', false],
+            'ES Ziffer statt Buchstabe' => ['ESQ28260008', false],
+            'ES Gesellschaft mit Ziffer' => ['ESA28015865', true],
+            'ES Gesellschaft mit falscher Ziffer' => ['ESA28015866', false],
+            'ES natürliche Person' => ['ES12345678Z', true],
+            'ES natürliche Person, falscher Buchstabe' => ['ES12345678A', false],
+            'ES natürliche Person ohne Buchstabe' => ['ES123456789', false],
+            'ES Ausländer X' => ['ESX1234567L', true],
+            'ES Ausländer Y' => ['ESY1234567X', true],
+            'ES Ausländer Z' => ['ESZ1234567R', true],
+            'ES Ausländer, falscher Buchstabe' => ['ESY1234567L', false],
+            'ES Person ohne DNI' => ['ESK1234567L', true],
+            'ES Person ohne DNI, falscher Buchstabe' => ['ESK1234567A', false],
+            // Den Rechenweg für Schlüssel mit Buchstaben gibt Frankreich nicht frei
+            'FR Schlüssel aus Ziffern' => ['FR40303265045', true],
+            'FR falscher Schlüssel aus Ziffern' => ['FR41303265045', false],
+            'FR Schlüssel mit Buchstabe hinten' => ['FR0J123456789', true],
+            'FR Schlüssel mit Buchstabe vorn' => ['FRK7399859412', true],
+            // Länder ohne Rechenweg im Toolkit
+            'SE nur Format' => ['SE123456789012', true],
+            'IE nur Format' => ['IE1234567AB', true],
+        ];
+    }
+
+    #[DataProvider('strictNumbers')]
+    public function test_strict_validation(string $vatId, bool $expected): void {
+        $this->assertTrue(VatNumberHelper::isVatId($vatId));
+        $this->assertSame($expected, VatNumberHelper::validateVatId($vatId, true));
     }
 
     public function test_validate_without_strict_mode(): void {

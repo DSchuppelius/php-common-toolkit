@@ -485,6 +485,9 @@ $document = (new CSVDocumentBuilder(';', '"'))
 echo $document->toString();
 ```
 
+Ein gelesenes Feld nennt seinen Inhalt mit `getDecodedValue()`, seine Schreibweise in der Datei mit `getValue()`;
+`Document::toAssoc()` liefert den Inhalt.
+
 ### Bank Validation
 
 ```php
@@ -968,6 +971,68 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.31.0 — Grenzen für XLSX, strenge Datumsprüfung, CSV ohne doppelte Kodierung
+
+**XLSX**
+
+- `XLSXDocumentParser` liest alle Teile der Mappe als Strom. Die Zahl der gelesenen Elemente (Zeilen, Zellen, Texte,
+  Formate) und der aufgefüllten Leerzellen ist über alle Blätter zusammen begrenzt; die Elementgrenze folgt
+  `$maxUncompressedBytes` (Vorgabe 256 MiB: 11 Millionen). Wird der Speicher unter `memory_limit` knapp, endet das
+  Lesen mit `DocumentLimitExceededException::KIND_MEMORY` statt mit einem Abbruch des Prozesses.
+- **Verhaltensänderung:** Fehlt der Teil zu einem Blatt oder zeigen zwei Blätter auf denselben, wirft der Parser eine
+  `MalformedDocumentException`; bisher war das Blatt leer. Fehlerzellen liefern ihren Wert (`#DIV/0!`), bisher
+  `#ERROR!`.
+- **Fehler behoben:** `1E+20` ergab 0 oder `PHP_INT_MAX`, eine Ziffernfolge jenseits von `int` kippte auf
+  `PHP_INT_MAX` und bleibt jetzt Text. Zahlenformate mit Einheiten (`0.0 "Std."`) machen aus der Zahl kein Datum mehr.
+
+**CSV**
+
+- Neu: `FieldInterface::getDecodedValue()` liefert den Inhalt der Zelle, `5" Rohr` für `"5"" Rohr"`. `getValue()`
+  bleibt bei der Schreibweise der Datei (`5"" Rohr`).
+- **Verhaltensänderung:** `Document::toAssoc()`, `getColumnByName()` und `getColumnByIndex()` liefern den Inhalt der
+  Zelle, ohne Umschreibung durch die Typerkennung (`1.234,50` bleibt `1.234,50`). `HeaderLine::getColumnIndex()` findet
+  eine Spalte unter beiden Schreibweisen.
+- **Fehler behoben:** Lesen und Schreiben ergibt denselben Inhalt; bisher verdoppelte jeder Durchlauf die
+  Anführungszeichen im Feld.
+- **Fehler behoben:** Ein einzelnes Anführungszeichen im Text (`Rohr 1/2";5`) zog den Rest der Datei in ein Feld. Es
+  betrifft jetzt nur seine Zeile, und der Fehler nennt sie. Mehrzeilige Datensätze tragen die Nummer ihrer ersten Zeile
+  (bisher der letzten) und sind auf 16 MiB begrenzt (`CSVDocumentParser::MAX_RECORD_BYTES`).
+- `CSVDocumentParser::countRows()` nimmt als letzten Parameter das Trennzeichen an.
+
+**Datum und Zahlen**
+
+- **Verhaltensänderung:** `DateHelper` liest streng. Überläufe (`2024-02-30`, `31.02.2024`, `24:00`) und relative
+  Zusätze (`2024-01-01 +1 week`) sind kein Datum mehr, auch nicht in `isDateTime()` mit Format und in
+  `parseWithCountryPreference()`. Ein Datum ohne Uhrzeit steht auf 00:00 statt auf der Uhrzeit des Aufrufs.
+- `DateHelper::isValidDate()` und `getValidDateFormat()` ordnen ein zweistelliges Jahr dem Format mit `y` zu, `fixDate()`
+  ergänzt es (`01.02.24` wird `01.02.2024`, bisher `01.02.0024`).
+- **Fehler behoben:** `NumberHelper` liest `1.234.567` und `1,234,567` auch ohne Landesangabe als Tausender, bisher kam
+  0 heraus. `toGermanFormatOrNull()` liefert null, wenn der Text keine Zahl ist.
+
+**Prüfungen**
+
+- `VatNumberHelper`, strenge Prüfung: niederländische Nummern bestehen nach Modulo 11 oder Modulo 97, spanische mit
+  Kontrollbuchstaben nach der Buchstabenfolge der Agencia Tributaria, französische mit einem Buchstaben im Schlüssel
+  nach dem Format. Spanische Nummern natürlicher Personen werden jetzt gerechnet (Modulo 23).
+- `BankHelper` erkennt norwegische IBANs (15 Stellen).
+- `PhoneNumberHelper::toE164()` und `normalize()` lassen die 0 nach der Ländervorwahl weg: `+49 (0) 30 …` wird `+4930…`,
+  außer in Italien, wo sie zur Nummer gehört. `isPhoneNumber()` lehnt Text mit Ziffern (`Kd-Nr. 4711`) ab.
+- `IPHelper::isInRange()` trifft mit ungültigem Präfix (`10.0.0.0/x`, `10.0.0.0/`) keine Adresse, bisher jede;
+  `getCIDRRange()` wirft. `isGlobalIP()` schließt auch Multicast, 6to4, NAT64 auf interne Adressen und nicht
+  vergebene IPv6-Bereiche aus.
+- `WebLinkHelper::isReachable()` und `isOnline()` lösen A- und AAAA-Einträge auf, fragen Hosts mit einer nicht weltweit
+  erreichbaren Adresse nicht an und verbinden zur geprüften Adresse statt den Namen noch einmal aufzulösen.
+
+**iCalendar und Dateien**
+
+- **Fehler behoben:** `UNTIL` ohne `Z` gilt in der Zone von DTSTART, als Datum bis zum Ende dieses Tages; ganztägige
+  Serien endeten in Berlin einen Tag zu spät. Serien mit `COUNT` und `RecurrenceRule::occurrences()` ohne Fensterbeginn
+  enden nicht mehr nach 10.000 Tagen.
+- `ZipFile::extract()` begrenzt die angelegten Verzeichnisse auch dann, wenn nur `maxBytes` oder `maxRatio` gesetzt ist:
+  zehn je Datei im Archiv, mindestens 1000.
+- **Fehler behoben:** `Folder::delete('link/')` löschte den Inhalt des Linkziels. Mit und ohne Schrägstrich am Ende
+  verschwindet nur der Link.
 
 ### 2.30.1 — Ordner gleichzeitig anlegen
 

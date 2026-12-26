@@ -17,6 +17,7 @@ use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Parsers\ICalendarParser;
 use DateTimeImmutable;
 use DateTimeZone;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Contracts\BaseTestCase;
 
@@ -136,6 +137,54 @@ class ICalendarParserTest extends BaseTestCase {
         }
         $this->assertSame($expected, $this->expand($daily . "RRULE:FREQ=DAILY;INTERVAL=3;UNTIL=20261214T225959Z\r\nEND:VEVENT\r\n", '2026-12-01', '2026-12-31'));
         $this->assertSame(['2026-12-21 09:00'], $this->expand($daily . "RRULE:FREQ=DAILY;BYMONTH=12;BYDAY=MO\r\nEND:VEVENT\r\n", '2026-12-15', '2026-12-28'));
+    }
+
+    /** Mit COUNT zählt die Serie ab DTSTART und muss das Fenster trotzdem erreichen. */
+    public function test_old_counted_series_reach_any_window(): void {
+        $daily = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:%s\r\nRRULE:%s\r\nEND:VEVENT\r\n";
+
+        $this->assertSame(['2026-12-21 09:00', '2026-12-22 09:00'], $this->expand(sprintf($daily, '19950101T090000', 'FREQ=DAILY;COUNT=20000'), '2026-12-21', '2026-12-23'));
+        $this->assertSame(['2026-12-18 09:00', '2026-12-21 09:00'], $this->expand(sprintf($daily, '19950102T090000', 'FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;COUNT=9000'), '2026-12-18', '2026-12-22'));
+        $this->assertSame(['2026-12-20 09:00'], $this->expand(sprintf($daily, '19500101T090000', 'FREQ=DAILY;BYDAY=SU;COUNT=5000'), '2026-12-15', '2026-12-26'));
+        // Der 10.000. Termin nach dem 01.01.1995 ist der 18.05.2022.
+        $this->assertSame(['2022-05-18 09:00'], $this->expand(sprintf($daily, '19950101T090000', 'FREQ=DAILY;COUNT=10000'), '2022-05-18', '2022-05-25'));
+    }
+
+    public function test_occurrences_are_complete_without_a_window_start(): void {
+        $start = new DateTimeImmutable('1995-01-01 09:00', $this->berlin);
+        $dates = RecurrenceRule::fromString('FREQ=DAILY')->occurrences($start, new DateTimeImmutable('2026-12-31 23:59', $this->berlin), 20000);
+
+        $this->assertCount(11688, $dates);
+        $this->assertSame('2026-12-31 09:00', $dates[11687]->format('Y-m-d H:i'));
+    }
+
+    /** Eine Regel ohne möglichen Tag darf nicht bis zum Fensterende suchen. */
+    public function test_a_rule_that_never_matches_ends(): void {
+        $started = microtime(true);
+        $dates = RecurrenceRule::fromString('FREQ=DAILY;BYMONTH=13')->occurrences(new DateTimeImmutable('1000-01-01', $this->berlin), new DateTimeImmutable('9999-12-31', $this->berlin));
+
+        $this->assertCount(1, $dates);
+        $this->assertLessThan(5.0, microtime(true) - $started);
+    }
+
+    /** @return array<string, array{string, string, list<string>}> */
+    public static function untilValues(): array {
+        return [
+            'ganztägig bis Datum' => ['DTSTART;VALUE=DATE:20260601', '20260603', ['2026-06-01 00:00', '2026-06-02 00:00', '2026-06-03 00:00']],
+            'kurz nach Mitternacht bis Datum' => ['DTSTART;TZID=Europe/Berlin:20260601T003000', '20260603', ['2026-06-01 00:30', '2026-06-02 00:30', '2026-06-03 00:30']],
+            'spät am Abend bis Datum' => ['DTSTART;TZID=America/New_York:20260601T230000', '20260602', ['2026-06-01 23:00', '2026-06-02 23:00']],
+            'Ortszeit vor dem Termin' => ['DTSTART;TZID=Europe/Berlin:20260601T100000', '20260603T090000', ['2026-06-01 10:00', '2026-06-02 10:00']],
+            'Ortszeit des Termins' => ['DTSTART;TZID=America/New_York:20260601T100000', '20260602T100000', ['2026-06-01 10:00', '2026-06-02 10:00']],
+            'UTC' => ['DTSTART;TZID=Europe/Berlin:20260601T100000', '20260602T080000Z', ['2026-06-01 10:00', '2026-06-02 10:00']],
+        ];
+    }
+
+    /** @param list<string> $expected */
+    #[DataProvider('untilValues')]
+    public function test_until_is_read_in_the_zone_of_the_start(string $start, string $until, array $expected): void {
+        $event = "BEGIN:VEVENT\r\nUID:a\r\n{$start}\r\nRRULE:FREQ=DAILY;UNTIL={$until}\r\nEND:VEVENT\r\n";
+
+        $this->assertSame($expected, $this->expand($event, '2026-05-01', '2026-07-01'));
     }
 
     public function test_long_events_and_moved_instances_reach_into_the_window(): void {

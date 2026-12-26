@@ -11,6 +11,7 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\FileSystem\{Files, Folder};
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -55,6 +56,36 @@ class FolderSymlinkTest extends BaseTestCase {
 
         $this->assertFalse(is_link($this->base . '/work/link'));
         $this->assertFileExists($this->base . '/outside/keep.txt');
+    }
+
+    /** `is_link('ordner/')` ist false; ohne Bereinigung löschte der Aufruf das Ziel. */
+    #[TestWith(['/'])]
+    #[TestWith(['//'])]
+    #[TestWith(['/.'])]
+    #[TestWith(['/./'])]
+    public function test_delete_of_a_link_with_trailing_separator_keeps_the_target(string $suffix): void {
+        symlink($this->base . '/outside', $this->base . '/work/link');
+
+        Folder::delete($this->base . '/work/link' . $suffix, true);
+
+        $this->assertFalse(is_link($this->base . '/work/link'));
+        $this->assertFileExists($this->base . '/outside/keep.txt');
+    }
+
+    public function test_delete_accepts_a_directory_with_trailing_separator(): void {
+        Folder::delete($this->base . '/work/', true);
+
+        $this->assertDirectoryDoesNotExist($this->base . '/work');
+    }
+
+    /** Leeren meint den Inhalt: Der Link bleibt, das verlinkte Verzeichnis wird leer. */
+    public function test_clean_of_a_link_empties_the_linked_directory(): void {
+        symlink($this->base . '/work', $this->base . '/current');
+
+        Folder::clean($this->base . '/current');
+
+        $this->assertTrue(is_link($this->base . '/current'));
+        $this->assertSame([], array_values(array_diff(scandir($this->base . '/work'), ['.', '..'])));
     }
 
     public function test_delete_removes_file_links_without_touching_the_file(): void {

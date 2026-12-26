@@ -34,6 +34,9 @@ class DateHelper {
      */
     public const FORMAT_STRTOTIME = 'strtotime';
 
+    /** Formate, die {@see isValidDate()} ohne eigene Liste annimmt. */
+    private const DATE_FORMATS = ['Y-m-d', 'Ymd', 'd.m.Y', 'd.m.y', 'd-m-Y', 'd/m/Y', 'dmY', 'd-m-y', 'd/m/y', 'dmy'];
+
     /**
      * Überprüft, ob ein DateTime-Objekt ohne Fehler erstellt wurde.
      *
@@ -45,6 +48,20 @@ class DateHelper {
     private static function isCleanDateParse(DateTime|false $date): bool {
         $errors = DateTime::getLastErrors();
         return $date !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0));
+    }
+
+    /**
+     * Liest den Wert streng im Format; false bei Überlauf ("31.02.2024") und bei einem Jahr mit
+     * weniger als vier Stellen, das PHP für "Y" annimmt ("01.02.24" wäre das Jahr 24). Ein Datum
+     * ohne Uhrzeit beginnt um 00:00 statt zur Uhrzeit des Aufrufs.
+     */
+    private static function strictFromFormat(string $format, string $value): DateTimeImmutable|false {
+        $date = DateTime::createFromFormat('!' . $format, $value);
+        if (!self::isCleanDateParse($date) || (str_contains($format, 'Y') && !str_contains($value, $date->format('Y')))) {
+            return false;
+        }
+
+        return DateTimeImmutable::createFromMutable($date);
     }
 
     /**
@@ -258,20 +275,21 @@ class DateHelper {
      * @param list<string> $acceptedFormats Eine Liste akzeptierter Formate.
      * @return bool True, wenn das Datum gültig ist, andernfalls false.
      */
-    public static function isValidDate(string $value, array $acceptedFormats = ['Y-m-d', 'Ymd', 'd.m.Y', 'd.m.y', 'd-m-Y', 'd/m/Y', 'dmY']): bool {
+    public static function isValidDate(string $value, array $acceptedFormats = self::DATE_FORMATS): bool {
         return self::getValidDateFormat($value, $acceptedFormats) !== null;
     }
 
     /**
-     * Gibt das erste gültige Datumsformat zurück, das dem gegebenen Wert entspricht.
+     * Gibt das erste gültige Datumsformat zurück, das dem gegebenen Wert entspricht. Ein
+     * zweistelliges Jahr trifft nur Formate mit "y", nicht mit "Y".
      *
      * @param string $value Der zu überprüfende Datumswert.
      * @param list<string> $acceptedFormats Eine Liste akzeptierter Formate.
      * @return string|null Das erste gültige Format oder null, wenn keines gefunden wurde.
      */
-    public static function getValidDateFormat(string $value, array $acceptedFormats = ['Y-m-d', 'Ymd', 'd.m.Y', 'd.m.y', 'd-m-Y', 'd/m/Y', 'dmY']): ?string {
+    public static function getValidDateFormat(string $value, array $acceptedFormats = self::DATE_FORMATS): ?string {
         foreach ($acceptedFormats as $format) {
-            if (self::isCleanDateParse(DateTime::createFromFormat($format, $value))) {
+            if (self::strictFromFormat($format, $value) !== false) {
                 return $format;
             }
         }
@@ -388,15 +406,15 @@ class DateHelper {
     }
 
     /**
-     * Konvertiert ein Datum in das Format 'dd.mm.yyyy'.
+     * Konvertiert ein Datum in das Format 'dd.mm.yyyy'. Zweistellige Jahre löst {@see expandYear()} auf.
      *
      * @param string $date Das Datum, das konvertiert werden soll.
      * @return string Das konvertierte Datum im Format 'dd.mm.yyyy'.
      * @throws InvalidArgumentException Wenn das Datum nicht im erwarteten Format vorliegt.
      */
     public static function fixDate(string $date): string {
-        if (preg_match('/^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{2,4})/', $date, $matches)) {
-            return sprintf('%02d.%02d.%04d', $matches[1], $matches[2], (int) $matches[3]);
+        if (preg_match('/^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4}|[0-9]{2})(?![0-9])/', $date, $matches)) {
+            return sprintf('%02d.%02d.%04d', $matches[1], $matches[2], strlen($matches[3]) === 2 ? self::expandYear((int) $matches[3]) : (int) $matches[3]);
         }
 
         self::logErrorAndThrow(InvalidArgumentException::class, "Ungültiges Datumsformat: $date");
@@ -408,7 +426,7 @@ class DateHelper {
      * Zweistellige Jahre deutet es wie {@see parseDateTime()} (00-69 -> 20xx,
      * 70-99 -> 19xx) und immer am Ende ("03.02.26", "03/02/26", "03-02-26",
      * "030226"); bis 2.26.0 ergaben sie das Jahr 0026. Ein- und dreistellige
-     * Jahre sind kein Datum.
+     * Jahre sind kein Datum. Das Ergebnis steht auf 00:00 Uhr.
      *
      * @param string $dateString Der Datumsstring, der konvertiert werden soll.
      * @return DateTimeImmutable|null Das konvertierte DateTimeImmutable-Objekt oder null bei ungültigem Format.
@@ -422,9 +440,9 @@ class DateHelper {
             $format = self::getValidDateFormat($dateString);
         }
         if ($format !== null) {
-            $dt = DateTime::createFromFormat($format, $dateString);
-            if ($dt !== false) {
-                return DateTimeImmutable::createFromMutable($dt);
+            $date = self::strictFromFormat($format, $dateString);
+            if ($date !== false) {
+                return $date;
             }
         }
 
@@ -891,7 +909,8 @@ class DateHelper {
     }
 
     /**
-     * Parst einen DateTime-String länder-spezifisch.
+     * Parst einen DateTime-String länder-spezifisch. Überläufe ("2024-02-30") und relative Zusätze
+     * ("2024-01-01 +1 week") ergeben null; ein Datum ohne Uhrzeit steht auf 00:00 Uhr.
      *
      * @param string $value Der zu parsende DateTime-String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
@@ -917,11 +936,12 @@ class DateHelper {
             return new DateTimeImmutable($value);
         }
 
-        return DateTimeImmutable::createFromFormat($format, $value) ?: null;
+        return DateTimeImmutable::createFromFormat('!' . $format, $value) ?: null;
     }
 
     /**
-     * Prüft, ob ein String ein gültiges Datum/Zeit ist.
+     * Prüft, ob ein String ein gültiges Datum/Zeit ist. Überläufe ("31.02.2024") sind kein Datum,
+     * auch nicht mit vorgegebenem Format.
      *
      * @param string $value Der zu prüfende String
      * @param string|null $format Spezifisches Format oder null für Auto-Detection
@@ -930,7 +950,7 @@ class DateHelper {
      */
     public static function isDateTime(string $value, ?string $format = null, CountryCode $country = CountryCode::Germany): bool {
         if ($format) {
-            return DateTimeImmutable::createFromFormat($format, $value) !== false;
+            return self::strictFromFormat($format, $value) !== false;
         }
 
         return self::detectDateTimeFormat($value, $country) !== null;
@@ -1048,15 +1068,31 @@ class DateHelper {
             }
         }
 
-        // Fallback: strtotime (nur bei längeren Strings und wenn sie wie typische Datums-Strings aussehen)
-        if (strlen($value) >= 8 && preg_match('/^\d{4}-\d{2}-\d{2}/', $value)) {
-            $timestamp = strtotime($value);
-            if ($timestamp !== false) {
-                return self::FORMAT_STRTOTIME;
-            }
+        // Fallback: ISO-Zeitpunkte mit Zone, Sekundenbruchteilen oder AM/PM
+        if (self::isAbsoluteIsoDateTime($value) && strtotime($value) !== false) {
+            return self::FORMAT_STRTOTIME;
         }
 
         return null;
+    }
+
+    /**
+     * Steht der Wert für genau den Zeitpunkt, der da steht? strtotime() nähme hinter dem Datum auch
+     * relative Angaben an ("2024-01-01 +1 week") und schöbe Überläufe weiter ("2024-02-30").
+     */
+    private static function isAbsoluteIsoDateTime(string $value): bool {
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?!.*(?<![a-z])(?:now|today|noon|midnight|ago|back|front)(?![a-z]))/is', $value, $m) !== 1) {
+            return false;
+        }
+
+        $parsed = date_parse($value);
+
+        return $parsed['error_count'] === 0
+            && !isset($parsed['relative'])
+            && [$parsed['year'], $parsed['month'], $parsed['day']] === [(int) $m[1], (int) $m[2], (int) $m[3]]
+            && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            && (int) $parsed['hour'] < 24
+            && (int) $parsed['second'] < 60;
     }
 
     /**
@@ -1132,7 +1168,7 @@ class DateHelper {
         $preferredFormat = self::getPreferredFormatForCountry($country);
         $pattern = $preferredFormat->getPattern();
 
-        return DateTimeImmutable::createFromFormat($pattern, $value) ?: null;
+        return self::strictFromFormat($pattern, $value) ?: null;
     }
 
     /**

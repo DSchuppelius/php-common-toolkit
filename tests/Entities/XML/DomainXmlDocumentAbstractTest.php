@@ -10,7 +10,7 @@
 
 declare(strict_types=1);
 
-namespace Tests\Contracts\Abstracts\XML;
+namespace Tests\Entities\XML;
 
 use CommonToolkit\Contracts\Abstracts\XML\DomainXmlDocumentAbstract;
 use CommonToolkit\Contracts\Interfaces\XML\{XmlDocumentInterface, XmlElementInterface};
@@ -120,7 +120,6 @@ class DomainXmlDocumentAbstractTest extends TestCase {
     }
 
     public function test_validate_against_xsd(): void {
-        // Erstelle ein einfaches XSD mit Namespace-Unterstützung
         $xsd = <<<'XSD'
 <?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -134,16 +133,21 @@ class DomainXmlDocumentAbstractTest extends TestCase {
 </xs:schema>
 XSD;
 
-        $xsdFile = sys_get_temp_dir() . '/test_schema.xsd';
+        $xsdFile = sys_get_temp_dir() . '/' . uniqid('test_schema') . '.xsd';
         file_put_contents($xsdFile, $xsd);
 
         try {
-            $errors = $this->document->validateAgainstXsd($xsdFile);
-            // Validierung wird durchgeführt - Ergebnis kann Fehler enthalten
-            // wenn das XML nicht exakt dem Schema entspricht
+            $valid = $this->document->validateAgainstXsd($xsdFile);
+            $this->document->setContent('<root><other>Test</other></root>');
+            $invalid = $this->document->validateAgainstXsd($xsdFile);
         } finally {
             unlink($xsdFile);
         }
+
+        $this->assertTrue($valid['valid']);
+        $this->assertSame([], $valid['errors']);
+        $this->assertFalse($invalid['valid']);
+        $this->assertStringContainsString('other', implode("\n", $invalid['errors']));
     }
 
     public function test_to_file(): void {

@@ -10,7 +10,7 @@
 
 declare(strict_types=1);
 
-namespace Tests\Contracts\Abstracts;
+namespace Tests\Entities\CSV;
 
 use CommonToolkit\Entities\CSV\Document;
 use Tests\Contracts\BaseTestCase;

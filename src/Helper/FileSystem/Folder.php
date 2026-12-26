@@ -314,6 +314,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * Symbolische Links werden als Eintrag entfernt, ihr Ziel bleibt unberührt —
      * auch wenn `$directory` selbst ein Link ist. Sonst löschte ein Link auf
      * `/` oder ein Nachbarverzeichnis Daten außerhalb des gewünschten Bereichs.
+     * Das gilt auch für die Schreibweisen `link/` und `link/.`.
      *
      * @param string $directory Das zu löschende Verzeichnis.
      * @param bool $recursive Ob rekursiv gelöscht werden soll.
@@ -321,9 +322,12 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * @throws Exception Wenn ein Fehler beim Löschen auftritt.
      */
     public static function delete(string $directory, bool $recursive = false): void {
+        // Mit `/` oder `/.` am Ende meldet is_link das Ziel, nicht den Link.
+        $entry = preg_replace('~(?:[/\\\\]\.?)+$~D', '', $directory) ?? $directory;
+
         // `@`: is_link warnt auf Pfaden außerhalb von open_basedir; die Prüfung übernimmt exists().
-        if (@is_link($directory)) {
-            self::removeLink($directory);
+        if (@is_link($entry)) {
+            self::removeLink($entry);
             return;
         }
 
@@ -607,7 +611,8 @@ class Folder extends HelperAbstract implements FileSystemInterface {
     /**
      * Leert ein Verzeichnis (löscht alle Inhalte, behält das Verzeichnis).
      *
-     * Symbolische Links werden als Eintrag entfernt, ihr Ziel bleibt unberührt.
+     * Symbolische Links darin werden als Eintrag entfernt, ihr Ziel bleibt unberührt.
+     * Ist `$directory` selbst ein Link, wird das verlinkte Verzeichnis geleert, der Link bleibt.
      *
      * @param string $directory Der Pfad des Verzeichnisses.
      * @param bool $recursive Unterverzeichnisse rekursiv leeren (Standard: true).
