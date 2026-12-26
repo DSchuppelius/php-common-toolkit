@@ -15,6 +15,7 @@ namespace Tests\Helper;
 use CommonToolkit\Helper\FileSystem\FileTypes\PdfFile;
 use ERRORToolkit\Exceptions\FileSystem\FileNotFoundException;
 use ERRORToolkit\Exceptions\InvalidPasswordException;
+use Symfony\Component\Process\ExecutableFinder;
 use Tests\Contracts\BaseTestCase;
 
 final class PdfFileTest extends BaseTestCase {
@@ -101,6 +102,13 @@ final class PdfFileTest extends BaseTestCase {
         $this->assertFileExists($outputDec);
     }
 
+    /** qpdf ist ein optionales Werkzeug; die CI installiert es. */
+    private function requireQpdf(): void {
+        if ((new ExecutableFinder)->find('qpdf') === null) {
+            $this->markTestSkipped('qpdf ist nicht installiert.');
+        }
+    }
+
     /** Falscher startxref: qpdf stellt die Datei wieder her, schreibt die Ausgabe und endet mit Exit 3. */
     private function repairableFile(): string {
         $file = $this->outputDir . '/reparierbar.pdf';
@@ -115,6 +123,7 @@ final class PdfFileTest extends BaseTestCase {
     }
 
     public function test_repairable_file_is_encrypted_and_decrypted(): void {
+        $this->requireQpdf();
         $file = $this->repairableFile();
 
         $this->assertTrue(PdfFile::decrypt($file, $this->outputDir . '/offen.pdf'));
@@ -125,6 +134,7 @@ final class PdfFileTest extends BaseTestCase {
     }
 
     public function test_metadata_of_a_protected_repairable_file(): void {
+        $this->requireQpdf();
         PdfFile::encrypt($this->testFile, $this->outputDir . '/zu.pdf', '1234');
         $this->testFile = $this->outputDir . '/zu.pdf';
 
@@ -135,6 +145,7 @@ final class PdfFileTest extends BaseTestCase {
     }
 
     public function test_failed_run_leaves_no_new_file_and_keeps_an_existing_one(): void {
+        $this->requireQpdf();
         PdfFile::encrypt($this->testFile, $this->outputDir . '/zu.pdf', '1234');
         file_put_contents($this->outputDir . '/vorhanden.pdf', 'Bestand');
 

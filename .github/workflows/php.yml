@@ -33,6 +33,11 @@ jobs:
     - name: Run install-dependencies.sh
       run: bash installscript/install-dependencies.sh --strict
 
+    # Optional, daher nicht im Skript; ohne qpdf ueberspraengen sich die Tests
+    # zum Ver- und Entschluesseln von PDF-Dateien.
+    - name: Install qpdf
+      run: sudo apt-get install -y qpdf
+
     - name: Validate composer.json and composer.lock
       run: composer validate --strict
 
@@ -89,6 +94,11 @@ jobs:
 
     - name: Run install-dependencies.sh
       run: bash installscript/install-dependencies.sh --strict
+
+    # Optional, daher nicht im Skript; ohne qpdf ueberspraengen sich die Tests
+    # zum Ver- und Entschluesseln von PDF-Dateien.
+    - name: Install qpdf
+      run: sudo apt-get install -y qpdf
 
     - name: Install dependencies with symfony/process 8
       run: |
