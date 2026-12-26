@@ -969,6 +969,12 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.30.1 — Ordner gleichzeitig anlegen
+
+- **Fehler behoben:** `Folder::create()` warf eine Ausnahme, wenn ein anderer Prozess denselben Ordner im selben Moment
+  anlegte, obwohl der Ordner danach da war. Jetzt zählt nur, ob er am Ende existiert, auch bei Zwischenordnern.
+- Scheitert das Anlegen wirklich, nennt die Ausnahme den Grund. Die PHP-Warnung daneben entfällt.
+
 ### 2.30.0 — Adressen lesen mit Zeitgrenze
 
 - `File::read()` und `File::tryRead()` nehmen für Adressen (`http`, `https`) HTTP-Optionen an, z. B.
