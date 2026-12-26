@@ -11,6 +11,9 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\FileSystem\File;
+use ERRORToolkit\LoggerRegistry;
+use Psr\Log\AbstractLogger;
+use Stringable;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -195,6 +198,66 @@ class FileDownloadTest extends BaseTestCase {
         $this->assertFalse(File::download('file:///etc/hosts', $destination));
         $this->assertFileDoesNotExist($destination);
     }
+
+    /**
+     * @template T
+     * @param callable(): T $block
+     * @return T
+     */
+    private function withHttp(callable $block, string $payload = '', bool $failOpen = false): mixed {
+        InMemoryHttpStreamWrapper::$payload = $payload;
+        InMemoryHttpStreamWrapper::$failAfter = null;
+        InMemoryHttpStreamWrapper::$failOpen = $failOpen;
+        InMemoryHttpStreamWrapper::$httpOptions = [];
+
+        stream_wrapper_unregister('http');
+        stream_wrapper_register('http', InMemoryHttpStreamWrapper::class);
+        try {
+            return $block();
+        } finally {
+            stream_wrapper_restore('http');
+            InMemoryHttpStreamWrapper::$failOpen = false;
+        }
+    }
+
+    public function test_reading_a_url_has_a_time_limit(): void {
+        $url = 'http://example.test/data';
+
+        $this->assertSame('Antwort', $this->withHttp(static fn (): string => File::read($url), 'Antwort'));
+        $this->assertSame(30, InMemoryHttpStreamWrapper::option('timeout'));
+
+        $this->assertSame('Antwort', $this->withHttp(static fn (): ?string => File::tryRead($url), 'Antwort'));
+        $this->assertSame(30, InMemoryHttpStreamWrapper::option('timeout'));
+    }
+
+    public function test_reading_a_url_takes_http_options(): void {
+        $options = ['timeout' => 2, 'ignore_errors' => true];
+
+        foreach (['read', 'tryRead'] as $method) {
+            $this->withHttp(static fn (): ?string => File::$method('http://example.test/data', $options), 'Antwort');
+            $this->assertSame(2, InMemoryHttpStreamWrapper::option('timeout'), $method);
+            $this->assertTrue(InMemoryHttpStreamWrapper::option('ignore_errors'), $method);
+        }
+    }
+
+    public function test_try_read_returns_null_for_an_unreachable_url(): void {
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $lines = [];
+
+            public function log($level, string|Stringable $message, array $context = []): void {
+                $this->lines[] = (string) $message;
+            }
+        };
+        LoggerRegistry::setLogger($logger);
+        try {
+            $this->assertNull($this->withHttp(static fn (): ?string => File::tryRead('http://example.test/data'), failOpen: true));
+        } finally {
+            LoggerRegistry::resetLogger();
+        }
+        // Die Adresse kann persönliche Angaben tragen
+        $this->assertSame([], $logger->lines);
+    }
 }
 
 /**
@@ -207,11 +270,17 @@ class InMemoryHttpStreamWrapper {
 
     public static string $payload = '';
     public static bool $failOpen = false;
+    /** @var array<string, mixed> HTTP-Optionen des letzten Aufrufs */
+    public static array $httpOptions = [];
     /** @var int|null Nach wievielen erfolgreichen Reads der nächste Read fehlschlägt (null = nie). */
     public static ?int $failAfter = null;
 
     private int $position = 0;
     private int $reads = 0;
+
+    public static function option(string $name): mixed {
+        return self::$httpOptions[$name] ?? null;
+    }
 
     public function stream_open(string $path, string $mode, int $options, ?string &$opened_path): bool {
         if (self::$failOpen) {
@@ -219,6 +288,7 @@ class InMemoryHttpStreamWrapper {
         }
         $this->position = 0;
         $this->reads = 0;
+        self::$httpOptions = is_resource($this->context) ? (stream_context_get_options($this->context)['http'] ?? []) : [];
         return true;
     }
 
