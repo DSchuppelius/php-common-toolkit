@@ -189,7 +189,8 @@ class Folder extends HelperAbstract implements FileSystemInterface {
     }
 
     /**
-     * Erstellt ein Verzeichnis mit den angegebenen Berechtigungen.
+     * Erstellt ein Verzeichnis mit den angegebenen Berechtigungen. Ein vorhandenes
+     * bleibt, wie es ist - auch eines, das ein anderer Prozess im selben Moment anlegt.
      *
      * @param string $directory Der Pfad des zu erstellenden Verzeichnisses.
      * @param int $permissions Die Berechtigungen für das Verzeichnis (Standard: 0755).
@@ -201,14 +202,32 @@ class Folder extends HelperAbstract implements FileSystemInterface {
 
         self::validateNotReservedName($directory);
 
-        if (!self::exists($directory)) {
-            if (!mkdir($directory, $permissions, $recursive)) {
-                self::logErrorAndThrow(Exception::class, "Fehler beim Erstellen des Verzeichnisses: $directory");
-            }
-            self::logDebug("Verzeichnis erstellt: $directory mit Berechtigungen 0" . decoct($permissions));
-        } else {
+        if (self::exists($directory)) {
             self::logDebug("Verzeichnis existiert bereits: $directory");
+
+            return;
         }
+
+        // Legt ein anderer Prozess gleichzeitig an, scheitert mkdir() an dessen Ordner. Rekursiv
+        // bricht es dabei auf halbem Weg ab; jeder Fehlversuch heisst dann: eine Ebene mehr ist da.
+        $attempts = $recursive ? max(1, substr_count(str_replace('\\', '/', $directory), '/')) : 1;
+        $reason = null;
+        for ($attempt = 0; $attempt < $attempts; $attempt++) {
+            error_clear_last();
+            if (@mkdir($directory, $permissions, $recursive)) {
+                self::logDebug("Verzeichnis erstellt: $directory mit Berechtigungen 0" . decoct($permissions));
+
+                return;
+            }
+            $reason = error_get_last()['message'] ?? 'mkdir() ohne Meldung';
+            if (is_dir($directory)) {
+                self::logDebug("Verzeichnis zeitgleich von einem anderen Prozess erstellt: $directory");
+
+                return;
+            }
+        }
+
+        self::logErrorAndThrow(Exception::class, "Fehler beim Erstellen des Verzeichnisses: $directory ($reason)");
     }
 
     /**

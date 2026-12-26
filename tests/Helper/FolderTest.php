@@ -199,6 +199,60 @@ class FolderTest extends BaseTestCase {
         $this->assertFalse(Folder::exists('/nonexistent/path/folder'));
     }
 
+    public function test_create_keeps_an_existing_directory(): void {
+        file_put_contents($this->testDir . '/inhalt.txt', 'x');
+        Folder::create($this->testDir, 0700);
+
+        $this->assertFileExists($this->testDir . '/inhalt.txt');
+        $this->assertSame(0755, fileperms($this->testDir) & 0777);
+    }
+
+    public function test_create_names_the_reason_when_a_file_blocks_the_path(): void {
+        file_put_contents($this->testDir . '/datei', 'x');
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessageMatches('~datei/unter \(mkdir\(\): .+\)$~');
+        Folder::create($this->testDir . '/datei/unter', 0755, true);
+    }
+
+    /**
+     * Mehrere Prozesse legen dieselben Ordner im selben Moment an: Keiner darf daran
+     * scheitern, dass ein anderer schneller war.
+     */
+    public function test_create_survives_other_processes_creating_the_same_directory(): void {
+        $script = $this->testDir . '/anlegen.php';
+        file_put_contents($script, '<?php
+            require $argv[1];
+            ERRORToolkit\LoggerRegistry::setLogger(new Psr\Log\NullLogger);
+            $errors = 0;
+            while (!file_exists($argv[2] . "/los")) { usleep(100); }
+            for ($i = 0; $i < 400; $i++) {
+                try {
+                    CommonToolkit\Helper\FileSystem\Folder::create("$argv[2]/ziel/$i/a/b", 0755, true);
+                    $errors += is_dir("$argv[2]/ziel/$i/a/b") ? 0 : 1;
+                } catch (Throwable) {
+                    $errors++;
+                }
+            }
+            echo $errors;
+        ');
+        mkdir($this->testDir . '/ziel');
+        $autoload = dirname(__DIR__, 2) . '/vendor/autoload.php';
+        $processes = $outputs = [];
+        foreach (range(1, 4) as $index) {
+            $process = proc_open([PHP_BINARY, $script, $autoload, $this->testDir], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $this->assertIsResource($process);
+            $processes[$index] = $process;
+            $outputs[$index] = $pipes[1];
+        }
+        usleep(300_000);
+        touch($this->testDir . '/los');
+        foreach ($processes as $index => $process) {
+            $this->assertSame('0', stream_get_contents($outputs[$index]));
+            proc_close($process);
+        }
+    }
+
     public function test_create_temp_makes_a_fresh_private_directory_and_its_parent(): void {
         $parent = $this->testDir . '/neu/tief';
         $a = Folder::createTemp('job-', 0700, $parent);
