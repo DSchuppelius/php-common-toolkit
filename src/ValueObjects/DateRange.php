@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace CommonToolkit\ValueObjects;
 
+use CommonToolkit\Helper\Data\DateHelper;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -19,7 +20,6 @@ use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
 use JsonSerializable;
 use Stringable;
-use Throwable;
 
 /**
  * Immutabler Kalendertag-Bereich, an beiden Grenzen inklusiv: [from, to].
@@ -87,7 +87,8 @@ final class DateRange implements JsonSerializable, Stringable {
     }
 
     /**
-     * Erzeugt einen Bereich aus Datums-Strings (z.B. "2026-07-01").
+     * Erzeugt einen Bereich aus Datums-Strings (z.B. "2026-07-01"). Relative Angaben
+     * ("now", "+1 year") und Überläufe ("2024-02-31") werden abgelehnt.
      *
      * @param DateTimeZone|null $timezone Zeitzone für die Interpretation (null = Server-Standard).
      * @throws InvalidArgumentException Bei nicht deutbaren Datums-Strings.
@@ -243,11 +244,8 @@ final class DateRange implements JsonSerializable, Stringable {
      * Datums-String parsen, Fehler als InvalidArgumentException.
      */
     private static function parse(string $date, ?DateTimeZone $timezone): DateTimeImmutable {
-        try {
-            return new DateTimeImmutable($date, $timezone);
-        } catch (Throwable $e) {
-            return self::logErrorAndThrow(InvalidArgumentException::class, "Nicht deutbares Datum: '$date' ({$e->getMessage()})");
-        }
+        return DateHelper::parseAbsolute($date, $timezone)
+            ?? self::logErrorAndThrow(InvalidArgumentException::class, "Nicht deutbares Datum: '$date'");
     }
 
     /**

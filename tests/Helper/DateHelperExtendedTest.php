@@ -295,4 +295,106 @@ class DateHelperExtendedTest extends BaseTestCase {
         $this->assertEquals('in 2 Tagen', DateHelper::humanDiff($inTwoDays, $now, 'de'));
         $this->assertEquals('2 hours ago', DateHelper::humanDiff($twoHoursAgo, $now, 'en'));
     }
+
+    /** @return array<string, array{string, string, string, int}> */
+    public static function backwardDifferences(): array {
+        return [
+            'Minuten über einen Tag' => ['2026-01-02 10:00:00', '2026-01-01 07:30:00', 'minutes', -1590],
+            'Sekunden über einen Tag' => ['2026-01-02 10:00:00', '2026-01-01 07:30:00', 'seconds', -95400],
+            'Minuten am selben Tag' => ['2026-01-02 10:00:00', '2026-01-02 07:30:10', 'minutes', -149],
+            'Sekunden am selben Tag' => ['2026-01-02 10:00:00', '2026-01-02 07:30:10', 'seconds', -8990],
+            'Stunden' => ['2026-01-02 10:00:00', '2026-01-01 07:30:00', 'hours', -26],
+            'angebrochene Woche' => ['2026-01-11 00:00:00', '2026-01-01 00:00:00', 'weeks', -1],
+        ];
+    }
+
+    #[DataProvider('backwardDifferences')]
+    public function test_diff_in_mirrors_a_backward_difference(string $start, string $end, string $unit, int $expected): void {
+        $this->assertSame($expected, DateHelper::diffIn(new DateTimeImmutable($start), new DateTimeImmutable($end), $unit));
+        $this->assertSame(-$expected, DateHelper::diffIn(new DateTimeImmutable($end), new DateTimeImmutable($start), $unit));
+    }
+
+    /** @return array<string, array{string, int, int, int, string}> */
+    public static function monthEndSteps(): array {
+        return [
+            'Monat endet früher' => ['2024-01-31', 0, 1, 0, '2024-02-29'],
+            'rückwärts' => ['2024-03-31', 0, -1, 0, '2024-02-29'],
+            'über den Jahreswechsel' => ['2024-12-31', 0, 2, 0, '2025-02-28'],
+            'Schalttag plus ein Jahr' => ['2024-02-29', 0, 0, 1, '2025-02-28'],
+            'Tage kommen nach dem Monatsschritt' => ['2024-01-31', 1, 1, 0, '2024-03-01'],
+            'Laufzeitende am Letzten' => ['2024-01-31', -1, 1, 0, '2024-02-29'],
+            'Laufzeitende in einem Monat mit 30 Tagen' => ['2024-03-31', -1, 1, 0, '2024-04-30'],
+            'Laufzeitende bei Beginn am Ersten' => ['2024-02-01', -1, 1, 0, '2024-02-29'],
+            'Uhrzeit bleibt' => ['2024-01-31 08:15:30', 0, 1, 0, '2024-02-29 08:15:30'],
+            'nur Tage' => ['2024-01-31', 1, 0, 0, '2024-02-01'],
+        ];
+    }
+
+    #[DataProvider('monthEndSteps')]
+    public function test_add_to_date_stays_in_the_target_month(string $date, int $days, int $months, int $years, string $expected): void {
+        $this->assertSame($expected, DateHelper::addToDate($date, $days, $months, $years));
+    }
+
+    public function test_period_bounds_keep_the_time_zone_of_the_date(): void {
+        $date = new DateTimeImmutable('2024-05-31 22:00:00.5', new DateTimeZone('America/New_York'));
+
+        $this->assertSame('2024-05-01T00:00:00.000-04:00', DateHelper::startOfMonth($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('2024-05-31T23:59:59.000-04:00', DateHelper::endOfMonth($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('2024-04-01T00:00:00.000-04:00', DateHelper::startOfQuarter($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('2024-06-30T23:59:59.000-04:00', DateHelper::endOfQuarter($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('2024-01-01T00:00:00.000-05:00', DateHelper::startOfYear($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('2024-12-31T23:59:59.000-05:00', DateHelper::endOfYear($date)->format('Y-m-d\TH:i:s.vP'));
+        $this->assertSame('America/New_York', DateHelper::startOfMonth($date)->getTimezone()->getName());
+    }
+
+    public function test_corpus_christi_is_no_nationwide_holiday(): void {
+        $this->assertArrayNotHasKey('Fronleichnam', DateHelper::getGermanHolidays(2026));
+        $this->assertFalse(DateHelper::isGermanHoliday(new DateTimeImmutable('2026-06-04')));
+        $this->assertSame(5, DateHelper::getWorkingDays(
+            new DateTimeImmutable('2026-06-01'),
+            new DateTimeImmutable('2026-06-05'),
+            DateHelper::getGermanHolidays(2026)
+        ));
+        $this->assertSame('2026-06-04', DateHelper::getGermanMovableHolidays(2026)['Fronleichnam']->format('Y-m-d'));
+    }
+
+    public function test_holidays_start_at_midnight(): void {
+        foreach (DateHelper::getGermanHolidays(2026) as $name => $holiday) {
+            $this->assertSame('00:00:00.000', $holiday->format('H:i:s.v'), $name);
+        }
+        $this->assertEquals(new DateTimeImmutable('2019-04-21'), DateHelper::getEasterDate(2019));
+    }
+
+    #[DataProvider('textsAroundDigits')]
+    public function test_is_date_does_not_strip_foreign_characters(string $value): void {
+        $this->assertFalse(DateHelper::isDate($value));
+        $this->assertNull(DateHelper::normalizeToIso($value));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function textsAroundDigits(): array {
+        return [
+            'Buchstaben' => ['abc20240115xyz'],
+            'Kennzeichen vor der Nummer' => ['RE-2024-0115'],
+            'Währung' => ['20240115 EUR'],
+            'Zeilenumbruch' => ["2024-01-15\n"],
+        ];
+    }
+
+    #[DataProvider('separatedDates')]
+    public function test_is_date_accepts_the_usual_separators(string $value): void {
+        $this->assertTrue(DateHelper::isDate($value));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function separatedDates(): array {
+        return [
+            'ohne Trenner' => ['20240115'],
+            'Punkte' => ['2024.01.15'],
+            'Schrägstriche' => ['2024/01/15'],
+            'mit Uhrzeit' => ['2024-01-15 10:30'],
+            'mit T' => ['2024-01-15T10:30:00'],
+            'kompakt mit T' => ['20240115T103000'],
+        ];
+    }
 }

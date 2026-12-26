@@ -243,4 +243,9 @@ class QuantityTest extends BaseTestCase {
         $this->expectException(InvalidArgumentException::class);
         Quantity::of('2.5 kg', 'Stk');
     }
+
+    public function test_of_rejects_a_unit_in_the_amount(): void {
+        $this->expectException(InvalidArgumentException::class);
+        Quantity::of('10 s', 'Stk');
+    }
 }

@@ -972,6 +972,43 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.32.0
+
+**Zahlen, Geld und Datum**
+
+- **Verhaltensänderung:** Nicht lesbare Operanden (`''`, `1,50`, `19 %`) zählen in `Money` und in `roundPrecise()`,
+  `absPrecise()`, `isZeroPrecise()`, `allocate()` usw. nicht mehr als 0, sondern werfen (`InvalidArgumentException` bzw.
+  `ValueError`). Fremde Texte vorher mit `NumberHelper::normalizeDecimalStringOrNull()` lesen.
+- **Fehler behoben:** `Money::allocate()` gibt einem Anteil mit Verhältnis 0 keinen Restcent und rechnet auch jenseits
+  von `int` genau; `getMinorAmount()` wirft dort eine `OverflowException`. `Decimal` und `Money` lesen ein `S` oder `H`
+  hinter der Zahl nicht mehr als Soll/Haben.
+- **Fehler behoben:** `CurrencyHelper::usToDe()` und `deToUs()` verfälschten drei Nachkommastellen um den Faktor 1000.
+- **Fehler behoben:** `DateHelper::diffIn()` rechnet rückwärts richtig, `addToDate()` läuft nicht mehr in den
+  Folgemonat über. **Verhaltensänderung:** `getGermanHolidays()` führt Fronleichnam nicht mehr (kein bundesweiter
+  Feiertag), Feiertage stehen auf 00:00. `DateRange` und `DateTimeRange` lehnen relative und überlaufende Angaben ab.
+
+**Kennungen und Stammdaten**
+
+- **Fehler behoben:** Die Prüfungen für BLZ, Konto, BIC, E.164, PLZ, CVV und Gläubiger-ID ließen einen Zeilenumbruch am
+  Ende zu; EAN, GLN, D-U-N-S und LEI ließen beliebigen Begleittext zu. Abgelaufene Karten (`01/25`) galten als gültig.
+- `CompanyIdHelper::isWIdNr()` nimmt das Unterscheidungsmerkmal an (`DE123456789-00001`), `EmailHelper::isEmail()`
+  Umlaut-Domains, `CreditorIdHelper::validateCreditorId()` die gruppierte Schreibweise.
+- **Verhaltensänderung:** `TaxNumberHelper::toUnifiedFormat()` folgt dem ELSTER-Schema; `isIdNr()` verlangt genau eine
+  mehrfache Ziffer. `BankHelper::generateGermanIBAN()` lehnt unvollständige BLZ und leere Konten ab.
+- SEPA-Raum um Albanien, Moldau, Montenegro, Nordmazedonien und Serbien ergänzt, Eurozone um Bulgarien.
+  `PostalCodeHelper::getGermanState()` ordnet nach dem Gemeindeverzeichnis (Stand 30.09.2026) zu, ohne Zuordnung `null`.
+
+**Texte, URLs und Orte**
+
+- **Fehler behoben:** `WebLinkHelper::addQueryParams()`, `removeQueryParams()` und `normalize()` lassen vorhandene
+  Parameter unverändert; neue stehen vor dem Fragment. `resolveRelative()` folgt RFC 3986, `getDomain()` der Public
+  Suffix List, `encode()` kodiert nicht mehr doppelt, `extractUrls()` behält `…/Foo_(Bar)`.
+- **Verhaltensänderung:** `GeocodingHelper` schreibt keine Datei mehr in das gemeinsame Temp-Verzeichnis. Wer den Cache
+  behalten will, nennt mit `cache_file` einen Pfad, in den nur der eigene Nutzer schreibt.
+- **Verhaltensänderung:** `JsonHelper::maskSensitiveData()` ersetzt ungültiges JSON ganz durch die Maske; ohne eigene
+  Feldliste gelten die Schlüssel aus `JsonHelper::SENSITIVE_FIELDS` (auch `access_token`, `api_key`, `authorization`).
+- `StringHelper::truncate()` bleibt immer in der Höchstlänge; `parseToTypedValue()` belässt `+49…` als Text.
+
 ### 2.31.0 — Grenzen für XLSX, strenge Datumsprüfung, CSV ohne doppelte Kodierung
 
 **XLSX**

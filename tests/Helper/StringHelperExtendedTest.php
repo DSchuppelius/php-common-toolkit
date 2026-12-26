@@ -11,6 +11,8 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\Data\StringHelper;
+use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class StringHelperExtendedTest extends BaseTestCase {
@@ -287,5 +289,40 @@ class StringHelperExtendedTest extends BaseTestCase {
         $start = microtime(true);
         $this->assertSame('CP850', StringHelper::legacyEncodingOfInvalidBytes($text));
         $this->assertLessThan(5.0, microtime(true) - $start);
+    }
+
+    /** @return array<string, array{int, string, string}> */
+    public static function tightLengths(): array {
+        return [
+            'kürzer als das Suffix' => [2, '...', 'ab'],
+            'so lang wie das Suffix' => [3, '...', 'abc'],
+            'gerade länger als das Suffix' => [4, '...', 'a...'],
+            'null' => [0, '...', ''],
+            'negativ' => [-5, '...', ''],
+            'negativ ohne Suffix' => [-5, '', ''],
+        ];
+    }
+
+    #[DataProvider('tightLengths')]
+    public function test_truncate_never_exceeds_the_maximum(int $maxLength, string $suffix, string $expected): void {
+        $this->assertSame($expected, StringHelper::truncate('abcdefgh', $maxLength, $suffix));
+    }
+
+    public function test_wrap_breaks_where_the_white_space_does_not_fit(): void {
+        $this->assertSame("Rechnung\nNr", StringHelper::wrap('Rechnung   Nr', 10));
+        $this->assertSame("Rechnung\nNr 7", StringHelper::wrap("Rechnung \t Nr 7", 10));
+        $this->assertSame('Rechnung Nr', StringHelper::wrap('Rechnung Nr', 11));
+    }
+
+    public function test_parse_to_typed_value_keeps_phone_numbers(): void {
+        $this->assertSame('+4930123456', StringHelper::parseToTypedValue('+4930123456'));
+        $this->assertSame(100, StringHelper::parseToTypedValue('+100'));
+        $this->assertSame(12.5, StringHelper::parseToTypedValue('+12,50'));
+    }
+
+    public function test_parse_to_typed_value_reads_numbers_without_timestamps(): void {
+        $this->assertInstanceOf(DateTimeImmutable::class, StringHelper::parseToTypedValue('1234567890'));
+        $this->assertSame(1234567890, StringHelper::parseToTypedValue('1234567890', detectTimestamps: false));
+        $this->assertInstanceOf(DateTimeImmutable::class, StringHelper::parseToTypedValue('2024-01-15', detectTimestamps: false));
     }
 }

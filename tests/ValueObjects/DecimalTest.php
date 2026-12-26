@@ -323,4 +323,14 @@ class DecimalTest extends BaseTestCase {
         $this->assertSame('123456789012345678901234567891.00', $big->plus(Decimal::of('0.45'))->getValue());
         $this->assertSame('246913578024691357802469135781.10', $big->times(Decimal::of('2'), 2)->getValue());
     }
+
+    /** Das Soll-/Haben-Kennzeichen gehört zu Kontoauszügen, nicht zu einer Zahl. */
+    public function test_a_trailing_s_or_h_is_no_sign(): void {
+        foreach (['10 s', '10S', '10 h', '5,- S'] as $text) {
+            $this->assertNull(Decimal::ofNullable($text), $text);
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        Decimal::of('10 s');
+    }
 }

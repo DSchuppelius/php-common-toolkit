@@ -210,4 +210,15 @@ class DateTimeRangeTest extends BaseTestCase {
         $this->assertSame('08:00:00', $range->getStart()->format('H:i:s'));
         $this->assertSame('09:00:00', $range->getEnd()->format('H:i:s'));
     }
+
+    public function test_from_array_rejects_relative_and_overflowing_instants(): void {
+        foreach (['now', '+1 year', '2024-02-31T08:00:00+01:00', '08:00'] as $start) {
+            try {
+                DateTimeRange::fromArray(['start' => $start, 'end' => '2099-07-01T09:00:00+02:00']);
+                self::fail("'$start' ist kein fester Zeitpunkt");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString($start, $e->getMessage());
+            }
+        }
+    }
 }

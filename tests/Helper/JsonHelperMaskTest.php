@@ -95,8 +95,24 @@ class JsonHelperMaskTest extends BaseTestCase {
         $this->assertSame(['user' => 'max', 'Password' => '***', 'nested' => ['token' => '***', 'keep' => 1]], $masked);
     }
 
-    public function test_mask_sensitive_data_keeps_scalars_and_invalid_json(): void {
+    public function test_mask_sensitive_data_keeps_scalars(): void {
         $this->assertSame('"password"', JsonHelper::maskSensitiveData('"password"'));
-        $this->assertSame('{kaputt', JsonHelper::maskSensitiveData('{kaputt'));
+    }
+
+    /** Eine gekürzte Nutzlast lässt sich nicht feldweise maskieren und darf nicht im Klartext ins Log. */
+    public function test_mask_sensitive_data_replaces_invalid_json_as_a_whole(): void {
+        $this->assertSame('"***"', JsonHelper::maskSensitiveData('{"password":"geheim","x":1'));
+        $this->assertSame('"[redacted]"', JsonHelper::maskSensitiveData('{kaputt', mask: '[redacted]'));
+        $this->assertSame('"***"', JsonHelper::maskSensitiveData(''));
+    }
+
+    public function test_default_fields_cover_common_credentials(): void {
+        $data = array_fill_keys([
+            'passwort', 'access_token', 'refreshToken', 'id_token', 'api_key', 'apiKey', 'X-API-Key',
+            'secret', 'client_secret', 'private_key', 'Authorization', 'cvc',
+        ], 'geheim');
+
+        $this->assertSame(array_fill_keys(array_keys($data), '***'), JsonHelper::maskSensitiveArray($data));
+        $this->assertStringNotContainsString('geheim', JsonHelper::maskSensitiveData(JsonHelper::encode($data)));
     }
 }

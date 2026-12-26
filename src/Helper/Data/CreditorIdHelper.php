@@ -67,17 +67,18 @@ class CreditorIdHelper {
         // Nur alphanumerische Zeichen erlaubt. Eine einzelne beschränkte
         // Quantor-Gruppe {4,31} statt der früheren mehrdeutigen
         // {3,}[A-Z0-9]+ Folge (die O(n^2)-Backtracking auslöste).
-        return preg_match('/^[A-Z]{2}[0-9]{2}[A-Z0-9]{4,31}$/i', $creditorId) === 1;
+        return preg_match('/^[A-Z]{2}[0-9]{2}[A-Z0-9]{4,31}$/iD', $creditorId) === 1;
     }
 
     /**
      * Validiert eine Gläubiger-ID mit Prüfziffernberechnung (ISO 7064 MOD 97-10).
+     * Leerzeichen wie in der Ausgabe von {@see self::format()} sind erlaubt.
      *
      * @param string|null $creditorId Die zu prüfende Gläubiger-ID.
      * @return bool True, wenn die Gläubiger-ID gültig ist.
      */
     public static function validateCreditorId(?string $creditorId): bool {
-        if ($creditorId === null || !self::isCreditorId($creditorId)) {
+        if ($creditorId === null || !self::isCreditorId(str_replace(' ', '', $creditorId))) {
             return false;
         }
 

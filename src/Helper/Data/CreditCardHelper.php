@@ -169,16 +169,9 @@ class CreditCardHelper extends HelperAbstract {
             return self::logErrorAndReturn(false, "Ungültiger Monat: {$month}");
         }
 
-        // 2-stelliges Jahr zu 4-stellig konvertieren
+        // Festes Fenster um das laufende Jahr; „immer in die Zukunft“ machte jede abgelaufene Karte gültig.
         if ($year < 100) {
-            $currentYear = (int) date('Y');
-            $currentCentury = (int) ($currentYear / 100) * 100;
-            $year += $currentCentury;
-
-            // Wenn das Jahr in der Vergangenheit liegt, zum nächsten Jahrhundert
-            if ($year < $currentYear) {
-                $year += 100;
-            }
+            $year = DateHelper::expandYear($year);
         }
 
         $currentMonth = (int) date('n');
@@ -256,7 +249,7 @@ class CreditCardHelper extends HelperAbstract {
         }
 
         // CVV validieren (falls angegeben)
-        if ($cvv !== null && !preg_match('/^\d{3,4}$/', $cvv)) {
+        if ($cvv !== null && !preg_match('/^\d{3,4}$/D', $cvv)) {
             $errors[] = 'Ungültiger CVV-Code';
         }
 

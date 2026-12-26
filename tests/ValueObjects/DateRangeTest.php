@@ -16,6 +16,7 @@ use CommonToolkit\ValueObjects\DateRange;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class DateRangeTest extends BaseTestCase {
@@ -216,5 +217,29 @@ class DateRangeTest extends BaseTestCase {
 
     public function test_to_string(): void {
         $this->assertSame('2026-07-01/2026-07-31', (string) DateRange::fromStrings('2026-07-01', '2026-07-31'));
+    }
+
+    #[DataProvider('inexactDates')]
+    public function test_from_strings_rejects_relative_and_overflowing_dates(string $from): void {
+        $this->expectException(InvalidArgumentException::class);
+        DateRange::fromStrings($from, '2099-12-31');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function inexactDates(): array {
+        return [
+            'Überlauf' => ['2024-02-31'],
+            'jetzt' => ['now'],
+            'relativ' => ['+1 year'],
+            'Datum mit relativem Zusatz' => ['2024-01-01 +1 week'],
+            'nur Uhrzeit' => ['10:00'],
+            'leer' => [''],
+        ];
+    }
+
+    public function test_from_strings_reads_absolute_dates_with_time_and_zone(): void {
+        $range = DateRange::fromStrings('2026-07-01T22:00:00+02:00', '31.07.2026');
+
+        $this->assertSame('2026-07-01/2026-07-31', (string) $range);
     }
 }

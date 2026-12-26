@@ -315,7 +315,21 @@ class JsonHelper extends HelperAbstract {
     }
 
     /**
+     * Schlüssel, die ohne eigene Angabe maskiert werden (Groß-/Kleinschreibung egal).
+     *
+     * @var list<string>
+     */
+    public const SENSITIVE_FIELDS = [
+        'password', 'passwort', 'pin', 'cvv', 'cvc', 'secret', 'authorization',
+        'token', 'access_token', 'accesstoken', 'refresh_token', 'refreshtoken', 'id_token', 'idtoken',
+        'api_key', 'apikey', 'x-api-key', 'client_secret', 'clientsecret', 'private_key', 'privatekey',
+    ];
+
+    /**
      * Filtert sensible Daten aus JSON für Logging/Debug-Zwecke.
+     *
+     * Ungültiges JSON (z.B. eine gekürzte Nutzlast) lässt sich nicht feldweise
+     * maskieren; dann steht nur $mask als JSON-String da.
      *
      * @param string $json Der JSON-String
      * @param list<string> $sensitiveFields Array von Feldnamen die maskiert werden sollen
@@ -323,7 +337,7 @@ class JsonHelper extends HelperAbstract {
      * @return string JSON mit maskierten sensitiven Feldern
      * @see maskSensitiveArray() Für bereits dekodierte Arrays.
      */
-    public static function maskSensitiveData(string $json, array $sensitiveFields = ['password', 'pin', 'cvv', 'token'], string $mask = '***'): string {
+    public static function maskSensitiveData(string $json, array $sensitiveFields = self::SENSITIVE_FIELDS, string $mask = '***'): string {
         try {
             $data = self::decode($json);
             if (is_array($data)) {
@@ -331,7 +345,7 @@ class JsonHelper extends HelperAbstract {
             }
             return self::encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
         } catch (InvalidArgumentException $e) {
-            return self::logErrorAndReturn($json, "Fehler beim Maskieren sensitiver Daten: " . $e->getMessage());
+            return self::logErrorAndReturn(self::encode($mask), "Fehler beim Maskieren sensitiver Daten: " . $e->getMessage());
         }
     }
 
@@ -349,7 +363,7 @@ class JsonHelper extends HelperAbstract {
      * @param bool $recursive Auch verschachtelte Arrays durchsuchen (Standard: true)
      * @return array<array-key, mixed> Die Daten mit maskierten Feldern
      */
-    public static function maskSensitiveArray(array $data, array $fields = ['password', 'pin', 'cvv', 'token'], string $mask = '***', bool $recursive = true): array {
+    public static function maskSensitiveArray(array $data, array $fields = self::SENSITIVE_FIELDS, string $mask = '***', bool $recursive = true): array {
         $lowerFields = array_map('mb_strtolower', $fields);
         self::maskRecursive($data, $lowerFields, $mask, $recursive);
 

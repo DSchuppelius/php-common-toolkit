@@ -51,7 +51,11 @@ class CurrencyHelper {
     }
 
     /**
-     * Parst einen Betrag mit Währung nach aktuellem Gebietsschema
+     * Parst einen Betrag nach aktuellem Gebietsschema.
+     *
+     * Eine genannte Währung muss $currency entsprechen; ohne Angabe gilt $currency.
+     *
+     * @throws RuntimeException Wenn der Text kein Betrag ist oder eine andere Währung nennt.
      */
     public static function parse(string $input, CurrencyCode|string $currency = CurrencyCode::Euro, ?string $locale = null): float {
         self::ensureNumberFormatterAvailable();
@@ -59,7 +63,18 @@ class CurrencyHelper {
         $locale ??= Locale::getDefault();
         $currencyCode = $currency instanceof CurrencyCode ? $currency->value : $currency;
         $formatter = new NumberFormatter($locale, NumberFormatter::CURRENCY);
-        $parsed = $formatter->parseCurrency($input, $parsedCurrency);
+        // ICU erwartet zwischen Zahl und Währung ein geschütztes Leerzeichen.
+        $text = str_replace(' ', "\u{A0}", trim($input));
+        $parsed = $formatter->parseCurrency($text, $parsedCurrency);
+
+        if ($parsed === false) {
+            // Ohne Währungsangabe gilt $currency, sofern der Text sonst nur die Zahl enthält.
+            $position = 0;
+            $number = (new NumberFormatter($locale, NumberFormatter::DECIMAL))->parse($text, NumberFormatter::TYPE_DOUBLE, $position);
+            if (is_float($number) && $position === strlen($text)) {
+                return $number;
+            }
+        }
 
         if ($parsed === false || $parsedCurrency !== $currencyCode) {
             self::logErrorAndThrow(RuntimeException::class, "Fehler beim Währungsparsing für Eingabe '$input': " . $formatter->getErrorMessage());
@@ -123,7 +138,11 @@ class CurrencyHelper {
     }
 
     /**
-     * Überprüft, ob der Betrag im US- oder DE-Format vorliegt
+     * Überprüft, ob der Betrag im US- oder DE-Format vorliegt.
+     *
+     * Mehrdeutiges wird gelesen wie in {@see NumberHelper::normalizeDecimalString()}:
+     * Ein einzelner Trenner ist das Dezimaltrennzeichen ("1,234" => DE, "1.234" => US),
+     * erst ein wiederholter trennt Tausender ("1,234,567" => US).
      */
     public static function isCurrency(string $input, ?string &$format = null): bool {
         if (trim($input) === '') {
@@ -131,12 +150,12 @@ class CurrencyHelper {
         }
         $input = trim($input);
 
-        if (preg_match("/\A(-)?([0-9]+)((,)[0-9]{3})*((\.)[0-9])?([0-9]*)\z/", $input)) {
+        if (preg_match('/\A-?[0-9]+(?:(?:,[0-9]{3})*\.[0-9]+|(?:,[0-9]{3}){2,})?\z/', $input)) {
             $format = 'US';
             return true;
         }
 
-        if (preg_match("/\A(-)?([0-9]+)((\.)[0-9]{3})*((,)[0-9])?([0-9]*)\z/", $input)) {
+        if (preg_match('/\A-?[0-9]+(?:\.[0-9]{3})*(?:,[0-9]+)?\z/', $input)) {
             $format = 'DE';
             return true;
         }
@@ -151,7 +170,19 @@ class CurrencyHelper {
     }
 
     /**
-     * Wandelt einen Betrag vom US-Format ins DE-Format um
+     * Betrag mit "," je Tausend und "." vor den Nachkommastellen; Gruppen müssen vollständig sein.
+     */
+    private const US_AMOUNT = '/\A-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d*)(?:\.\d*)?\z/';
+
+    /** Wie {@see self::US_AMOUNT} mit vertauschten Trennern. */
+    private const DE_AMOUNT = '/\A-?(?:[1-9]\d{0,2}(?:\.\d{3})+|\d*)(?:,\d*)?\z/';
+
+    /**
+     * Wandelt einen Betrag vom US-Format ins DE-Format um.
+     *
+     * Der Betrag wird als US-Format gelesen ("1,234" => "1234,00", "0.125" => "0,125").
+     * Was dort nicht gültig ist, im DE-Format aber schon, bleibt als solches erhalten
+     * ("12,50", "1.234,56").
      */
     public static function usToDe(?string $amount): string {
         if ($amount === null || $amount === '') {
@@ -161,16 +192,11 @@ class CurrencyHelper {
         $amount = trim(str_replace([" ", "+", "€"], '', $amount));
         $amount = trim($amount, "'");
 
-        if (preg_match("/^[-0-9\.]*,[0-9]{0,2}\$/", $amount)) {
-            return str_replace(".", '', $amount);
+        if (!preg_match(self::US_AMOUNT, $amount) && preg_match(self::DE_AMOUNT, $amount)) {
+            $amount = str_replace('.', '', $amount);
+        } else {
+            $amount = str_replace([',', '.'], ['', ','], $amount);
         }
-
-        if (preg_match("/^[-0-9]+\.[0-9]{3}\$/", $amount)) {
-            return str_replace(".", '', $amount);
-        }
-
-        $amount = str_replace(',', '', $amount);
-        $amount = str_replace('.', ',', $amount);
 
         if (!str_contains($amount, ',')) {
             $amount .= ',00';
@@ -180,7 +206,11 @@ class CurrencyHelper {
     }
 
     /**
-     * Wandelt einen Betrag vom DE-Format ins US-Format um
+     * Wandelt einen Betrag vom DE-Format ins US-Format um.
+     *
+     * Der Betrag wird als DE-Format gelesen ("1.234" => "1234", "0,125" => "0.125").
+     * Was dort nicht gültig ist, im US-Format aber schon, bleibt als solches erhalten
+     * ("12.50", "1,234.56").
      */
     public static function deToUs(?string $amount): string {
         if ($amount === null || $amount === '') {
@@ -191,16 +221,11 @@ class CurrencyHelper {
         $amount = trim($amount, "'");
         $amount = preg_replace("/[A-Z ]/", '', $amount) ?? '';
 
-        if (preg_match("/^[\-0-9,]*\.[0-9]{0,2}\$/", $amount)) {
+        if (!preg_match(self::DE_AMOUNT, $amount) && preg_match(self::US_AMOUNT, $amount)) {
             return str_replace(',', '', $amount);
         }
 
-        if (preg_match("/^[\-0-9]+,[0-9]{3}\$/", $amount)) {
-            return str_replace(',', '', $amount);
-        }
-
-        $amount = str_replace('.', '', $amount);
-        return str_replace(',', '.', $amount);
+        return str_replace(['.', ','], ['', '.'], $amount);
     }
 
     /**

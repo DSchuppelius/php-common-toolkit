@@ -67,12 +67,13 @@ class DateHelper {
     /**
      * Erzeugt ein DateTimeImmutable aus einem KONTROLLIERTEN Format/Wert, bei dem
      * ein Parsefehler ausgeschlossen ist (z.B. selbst formatierte Datumsstrings).
+     * Ohne Uhrzeit im Format gilt 00:00 statt der Uhrzeit des Aufrufs.
      * Wirft im theoretischen Fehlerfall, statt DateTimeImmutable|false zu liefern.
      *
      * @throws InvalidArgumentException
      */
     private static function immutableFromFormat(string $format, string $datetime): DateTimeImmutable {
-        $result = DateTimeImmutable::createFromFormat($format, $datetime);
+        $result = DateTimeImmutable::createFromFormat('!' . $format, $datetime);
         if ($result === false) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Datum konnte nicht erzeugt werden: '$datetime' (Format '$format')");
         }
@@ -195,6 +196,9 @@ class DateHelper {
     /**
      * Überprüft, ob ein Datum gültig ist.
      *
+     * Neben Ziffern sind nur die üblichen Trenner erlaubt; Text um ein Datum herum
+     * ("RE-2024-0115") macht den Wert ungültig.
+     *
      * @param string $value Der zu überprüfende Datumswert.
      * @param DateTimeFormat|null $format Das erkannte Datumsformat (optional).
      * @param DateTimeFormat $preferredFormat Bevorzugtes Format (DE oder US).
@@ -218,7 +222,7 @@ class DateHelper {
             12 => ['YmdHi', DateTimeFormat::ISO],
             14 => ['YmdHis', DateTimeFormat::ISO],
         ];
-        if (isset($formatMap[strlen($cleaned)])) {
+        if (isset($formatMap[strlen($cleaned)]) && preg_match('#^[\d.:/T -]+$#D', $value) === 1) {
             [$fmt, $fmtType] = $formatMap[strlen($cleaned)];
             if (self::isCleanDateParse(DateTime::createFromFormat($fmt, $cleaned))) {
                 $format = $fmtType;
@@ -825,6 +829,10 @@ class DateHelper {
     /**
      * Fügt einem Datum eine bestimmte Anzahl von Tagen, Monaten und Jahren hinzu.
      *
+     * Fehlt der Tag im Zielmonat, gilt dessen letzter (31.01. + 1 Monat = 28./29.02.);
+     * weitere Tage zählen von dort. Abgezogene Tage zählen vom ursprünglichen Tag, damit
+     * eine Laufzeit wie nach § 188 BGB endet (Beginn 31.03. + 1 Monat - 1 Tag = 30.04.).
+     *
      * @param string $date Das Datum im Format 'Y-m-d H:i:s'.
      * @param int $days Die Anzahl der Tage, die hinzugefügt werden sollen.
      * @param int $months Die Anzahl der Monate, die hinzugefügt werden sollen.
@@ -836,13 +844,17 @@ class DateHelper {
         if ($timestamp === false) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Ungültiges Datum: $date");
         }
+        $month = (int) date('m', $timestamp) + $months;
+        $year = (int) date('Y', $timestamp) + $years;
+        $day = (int) date('d', $timestamp);
+        $lastDay = (int) date('t', (int) mktime(0, 0, 0, $month, 1, $year));
         $newDate = date('Y-m-d H:i:s', (int) mktime(
             (int) date('H', $timestamp),
             (int) date('i', $timestamp),
             (int) date('s', $timestamp),
-            (int) date('m', $timestamp) + $months,
-            (int) date('d', $timestamp) + $days,
-            (int) date('Y', $timestamp) + $years
+            $month,
+            $days > 0 ? min($day, $lastDay) + $days : min($day + $days, $lastDay),
+            $year
         ));
         return substr($newDate, 0, strlen($date));
     }
@@ -937,6 +949,24 @@ class DateHelper {
         }
 
         return DateTimeImmutable::createFromFormat('!' . $format, $value) ?: null;
+    }
+
+    /**
+     * Liest ein vollständiges Datum (mit oder ohne Uhrzeit und Zone) in jeder Schreibweise,
+     * die PHP eindeutig versteht. Was erst PHP ergänzen müsste, ergibt null: relative
+     * Angaben ("now", "+1 year"), reine Uhrzeiten und Überläufe ("2024-02-31").
+     *
+     * @param string $value Der zu lesende Wert.
+     * @param DateTimeZone|null $timezone Zeitzone, wenn der Wert keine nennt (null = Server-Standard).
+     */
+    public static function parseAbsolute(string $value, ?DateTimeZone $timezone = null): ?DateTimeImmutable {
+        $parts = date_parse($value);
+        if ($parts['error_count'] > 0 || $parts['warning_count'] > 0 || isset($parts['relative'])
+            || $parts['year'] === false || $parts['month'] === false || $parts['day'] === false) {
+            return null;
+        }
+
+        return new DateTimeImmutable($value, $timezone);
     }
 
     /**
@@ -1202,10 +1232,7 @@ class DateHelper {
      * @return DateTimeImmutable Der erste Tag des Monats.
      */
     public static function startOfMonth(DateTimeInterface $date): DateTimeImmutable {
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y-m-01 00:00:00')
-        );
+        return DateTimeImmutable::createFromInterface($date)->modify('first day of this month')->setTime(0, 0);
     }
 
     /**
@@ -1215,10 +1242,7 @@ class DateHelper {
      * @return DateTimeImmutable Der letzte Tag des Monats.
      */
     public static function endOfMonth(DateTimeInterface $date): DateTimeImmutable {
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y-m-t 23:59:59')
-        );
+        return DateTimeImmutable::createFromInterface($date)->modify('last day of this month')->setTime(23, 59, 59);
     }
 
     /**
@@ -1256,10 +1280,7 @@ class DateHelper {
      * @return DateTimeImmutable Der erste Tag des Jahres.
      */
     public static function startOfYear(DateTimeInterface $date): DateTimeImmutable {
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y-01-01 00:00:00')
-        );
+        return DateTimeImmutable::createFromInterface($date)->setDate((int) $date->format('Y'), 1, 1)->setTime(0, 0);
     }
 
     /**
@@ -1269,10 +1290,7 @@ class DateHelper {
      * @return DateTimeImmutable Der letzte Tag des Jahres.
      */
     public static function endOfYear(DateTimeInterface $date): DateTimeImmutable {
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y-12-31 23:59:59')
-        );
+        return DateTimeImmutable::createFromInterface($date)->setDate((int) $date->format('Y'), 12, 31)->setTime(23, 59, 59);
     }
 
     /**
@@ -1284,10 +1302,7 @@ class DateHelper {
     public static function startOfQuarter(DateTimeInterface $date): DateTimeImmutable {
         $quarter = self::getQuarter($date);
         $month = ($quarter - 1) * 3 + 1;
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y') . '-' . str_pad((string) $month, 2, '0', STR_PAD_LEFT) . '-01 00:00:00'
-        );
+        return DateTimeImmutable::createFromInterface($date)->setDate((int) $date->format('Y'), $month, 1)->setTime(0, 0);
     }
 
     /**
@@ -1300,10 +1315,7 @@ class DateHelper {
         $quarter = self::getQuarter($date);
         $month = $quarter * 3;
         $lastDay = self::getLastDay((int) $date->format('Y'), $month);
-        return self::immutableFromFormat(
-            'Y-m-d H:i:s',
-            $date->format('Y') . '-' . str_pad((string) $month, 2, '0', STR_PAD_LEFT) . '-' . str_pad((string) $lastDay, 2, '0', STR_PAD_LEFT) . ' 23:59:59'
-        );
+        return DateTimeImmutable::createFromInterface($date)->setDate((int) $date->format('Y'), $month, $lastDay)->setTime(23, 59, 59);
     }
 
     /**
@@ -1378,7 +1390,8 @@ class DateHelper {
 
     /**
      * Gibt die beweglichen Feiertage für ein Jahr zurück (Deutschland).
-     * Basiert auf dem Osterdatum.
+     * Basiert auf dem Osterdatum. Fronleichnam ist nur in einem Teil der Länder
+     * gesetzlicher Feiertag und fehlt deshalb in {@see getGermanHolidays()}.
      *
      * @param int $year Das Jahr.
      * @return array<string, DateTimeImmutable> Feiertage mit Namen als Schlüssel.
@@ -1420,14 +1433,17 @@ class DateHelper {
      * @return array<string, DateTimeImmutable> Feiertage mit Namen als Schlüssel.
      */
     public static function getGermanHolidays(int $year): array {
-        return array_merge(
+        $holidays = array_merge(
             self::getGermanFixedHolidays($year),
             self::getGermanMovableHolidays($year)
         );
+        unset($holidays['Fronleichnam']);
+
+        return $holidays;
     }
 
     /**
-     * Prüft ob ein Datum ein deutscher Feiertag ist.
+     * Prüft ob ein Datum ein bundesweiter deutscher Feiertag ist.
      *
      * @param DateTimeInterface $date Das zu prüfende Datum.
      * @return bool True wenn es ein Feiertag ist.
@@ -1592,20 +1608,22 @@ class DateHelper {
      * @param DateTimeInterface $start Startdatum.
      * @param DateTimeInterface $end Enddatum.
      * @param string $unit Einheit: 'years', 'months', 'weeks', 'days', 'hours', 'minutes', 'seconds'.
-     * @return int Die Differenz in der angegebenen Einheit.
+     * @return int Volle Einheiten; negativ, wenn das Ende vor dem Start liegt.
      */
     public static function diffIn(DateTimeInterface $start, DateTimeInterface $end, string $unit = 'days'): int {
         $diff = $start->diff($end);
         $totalDays = (int) $diff->format('%r%a');
+        $sign = $diff->invert ? -1 : 1;
+        $minutes = ($totalDays * 24 * 60) + $sign * ($diff->h * 60 + $diff->i);
 
         return match ($unit) {
-            'years' => $diff->y * ($diff->invert ? -1 : 1),
-            'months' => ($diff->y * 12 + $diff->m) * ($diff->invert ? -1 : 1),
-            'weeks' => (int) floor($totalDays / 7),
+            'years' => $diff->y * $sign,
+            'months' => ($diff->y * 12 + $diff->m) * $sign,
+            'weeks' => intdiv($totalDays, 7),
             'days' => $totalDays,
-            'hours' => $totalDays * 24 + $diff->h * ($diff->invert ? -1 : 1),
-            'minutes' => ($totalDays * 24 * 60) + ($diff->h * 60) + $diff->i * ($diff->invert ? -1 : 1),
-            'seconds' => ($totalDays * 86400) + ($diff->h * 3600) + ($diff->i * 60) + $diff->s * ($diff->invert ? -1 : 1),
+            'hours' => $totalDays * 24 + $diff->h * $sign,
+            'minutes' => $minutes,
+            'seconds' => $minutes * 60 + $diff->s * $sign,
             default => $totalDays,
         };
     }

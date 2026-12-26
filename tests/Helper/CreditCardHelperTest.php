@@ -43,4 +43,27 @@ class CreditCardHelperTest extends BaseTestCase {
             $this->assertTrue(CreditCardHelper::validateLuhn($number), "generated {$type} number should be Luhn-valid");
         }
     }
+
+    public function test_a_two_digit_year_in_the_past_is_expired(): void {
+        $lastYear = (int) date('Y') - 1;
+
+        $this->assertFalse(CreditCardHelper::isValidExpiry(1, $lastYear % 100));
+        $this->assertSame(['month' => 1, 'year' => $lastYear % 100, 'valid' => false], CreditCardHelper::parseExpiryDate(sprintf('01/%02d', $lastYear % 100)));
+        $this->assertSame(CreditCardHelper::isValidExpiry(1, $lastYear), CreditCardHelper::isValidExpiry(1, $lastYear % 100));
+    }
+
+    public function test_a_two_digit_year_in_the_future_is_valid(): void {
+        $nextYear = (int) date('Y') + 1;
+
+        $this->assertTrue(CreditCardHelper::isValidExpiry(1, $nextYear % 100));
+        $this->assertTrue(CreditCardHelper::isValidExpiry(1, $nextYear));
+        $this->assertFalse(CreditCardHelper::isValidExpiry(13, $nextYear));
+    }
+
+    public function test_a_trailing_line_break_is_no_cvv(): void {
+        $nextYear = (int) date('Y') + 1;
+
+        $this->assertTrue(CreditCardHelper::validateCard('4111111111111111', 1, $nextYear, '123')['valid']);
+        $this->assertFalse(CreditCardHelper::validateCard('4111111111111111', 1, $nextYear, "123\n")['valid']);
+    }
 }

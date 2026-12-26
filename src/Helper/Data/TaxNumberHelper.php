@@ -85,35 +85,12 @@ class TaxNumberHelper {
             return false;
         }
 
-        // Genau eine Ziffer muss doppelt vorkommen, eine darf fehlen
-        $digits = str_split(substr($idNr, 0, 10));
-        $doubles = 0;
-        $missing = 0;
+        // In den ersten zehn Stellen kommt genau eine Ziffer doppelt oder dreifach vor,
+        // dreifach nie direkt hintereinander.
+        $digits = substr($idNr, 0, 10);
+        $repeated = array_filter(count_chars($digits, 1), static fn (int $count): bool => $count > 1);
 
-        for ($i = 0; $i <= 9; $i++) {
-            $count = 0;
-            foreach ($digits as $digit) {
-                if ((int) $digit === $i) {
-                    $count++;
-                }
-            }
-
-            if ($count === 2) {
-                $doubles++;
-            } elseif ($count === 3) {
-                // Drei gleiche Ziffern nur erlaubt wenn nicht aufeinanderfolgend
-                $doubles += 2;
-            } elseif ($count === 0) {
-                $missing++;
-            }
-        }
-
-        // Mindestens eine Ziffer muss doppelt vorkommen
-        if ($doubles < 1) {
-            return false;
-        }
-
-        return true;
+        return count($repeated) === 1 && max($repeated) <= 3 && preg_match('/(\d)\1\1/', $digits) !== 1;
     }
 
     /**
@@ -156,11 +133,12 @@ class TaxNumberHelper {
     /**
      * Prüft, ob eine bundeseinheitliche Steuernummer (ELSTER-Format) gültig ist.
      *
-     * Format: 13 Ziffern - FFBBB0UUUUP
-     * FF = Bundesfinanzamtsnummer (2 Ziffern)
+     * Format: 13 Ziffern - FFFF0BBBUUUUP (Nordrhein-Westfalen: FFFF0BBBBUUUP)
+     * FFFF = Bundesfinanzamtsnummer (4 Ziffern, beginnt mit dem Ländercode)
+     * 0 = feste Null an der fünften Stelle
      * BBB = Bezirksnummer (3-4 Ziffern)
-     * UUUU = Unterscheidungsnummer (4 Ziffern)
-     * P = Prüfziffer
+     * UUUU = Unterscheidungsnummer (3-4 Ziffern)
+     * P = Prüfziffer (wird nicht geprüft)
      *
      * @param string|null $stNr Die zu prüfende Steuernummer.
      * @return bool True, wenn das Format gültig ist.
@@ -172,8 +150,8 @@ class TaxNumberHelper {
 
         $stNr = self::normalize($stNr);
 
-        // Bundeseinheitliche StNr hat genau 13 Ziffern
-        if (!preg_match('/^[0-9]{13}$/', $stNr)) {
+        // Bundeseinheitliche StNr hat genau 13 Ziffern, die fünfte ist immer 0
+        if (!preg_match('/^[0-9]{4}0[0-9]{8}$/D', $stNr)) {
             return false;
         }
 
@@ -311,11 +289,15 @@ class TaxNumberHelper {
     }
 
     /**
-     * Konvertiert eine landesspezifische Steuernummer in das bundeseinheitliche Format.
+     * Konvertiert eine landesspezifische Steuernummer in das bundeseinheitliche Format
+     * (Aufbau siehe {@see isUnifiedStNr()}): Ländercode, Finanzamt, feste 0, Bezirk mit
+     * Unterscheidungsnummer und Prüfziffer. Schema je Land nach der ELSTER-Schrift
+     * „Prüfung der Steuer- und Steueridentifikationsnummer“; Prüfziffer und Existenz
+     * des Finanzamts werden nicht geprüft.
      *
-     * @param string $stNr Die landesspezifische Steuernummer.
+     * @param string $stNr Die landesspezifische Steuernummer (oder schon die 13-stellige des Landes).
      * @param string $state Das Bundesland-Kürzel.
-     * @return string|null Die bundeseinheitliche Steuernummer oder null bei Fehler.
+     * @return string|null Die bundeseinheitliche Steuernummer oder null, wenn die Nummer nicht zum Land passt.
      */
     public static function toUnifiedFormat(string $stNr, string $state): ?string {
         $stNr = self::normalize($stNr);
@@ -326,21 +308,23 @@ class TaxNumberHelper {
 
         $stateCode = self::FEDERAL_STATES[$state]['code'];
 
-        // Länge der Eingabe prüfen und entsprechend konvertieren
-        // Dies ist eine vereinfachte Implementierung - die genauen Regeln
-        // variieren je nach Bundesland erheblich
-
-        if (strlen($stNr) < 10 || strlen($stNr) > 13) {
-            return self::logErrorAndReturn(null, "Ungültige Steuernummernlänge: " . strlen($stNr));
+        if (strlen($stNr) === 13) {
+            return str_starts_with($stNr, $stateCode) && $stNr[4] === '0'
+                ? $stNr
+                : self::logErrorAndReturn(null, "Keine bundeseinheitliche Steuernummer des Landes {$state}.");
         }
 
-        // Pad auf 13 Stellen mit führenden Nullen wenn nötig
-        if (strlen($stNr) < 13) {
-            // Füge Bundesland-Code hinzu
-            $stNr = str_pad($stateCode, 2, '0', STR_PAD_LEFT) . str_pad($stNr, 11, '0', STR_PAD_LEFT);
+        // Hessen schreibt das Finanzamt mit führender 0, die im Bundesschema entfällt.
+        if ($state === 'HE' && strlen($stNr) === 11 && $stNr[0] === '0') {
+            $stNr = substr($stNr, 1);
         }
 
-        return substr($stNr, 0, 13);
+        $officeLength = 4 - strlen($stateCode);
+        if (strlen($stNr) !== $officeLength + 8) {
+            return self::logErrorAndReturn(null, "Ungültige Steuernummernlänge für {$state}: " . strlen($stNr));
+        }
+
+        return $stateCode . substr($stNr, 0, $officeLength) . '0' . substr($stNr, $officeLength);
     }
 
     /**

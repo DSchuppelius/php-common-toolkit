@@ -17,6 +17,7 @@ use CommonToolkit\Helper\Data\NumberHelper;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
 use JsonSerializable;
+use OverflowException;
 use Stringable;
 
 /**
@@ -32,12 +33,13 @@ use Stringable;
  * {@see of()} für Dezimal-Strings/Ganzzahlen, {@see ofMinor()} für Minor Units
  * (Cent). {@see ofFloat()} ist der explizite, dokumentierte Ausweg für Floats.
  *
- * Verhaltensgarantien (Abwärtskompatibilität zur string-basierten Fassung):
- * - {@see of()} bleibt nachsichtig: nicht deutbare Eingaben werden wie bisher
- *   über {@see NumberHelper::normalizeDecimalString()} zu 0 — wer streng
- *   scheitern oder null erhalten will, nutzt {@see ofNullable()}.
+ * Verhaltensgarantien:
+ * - Nicht deutbare Beträge, Faktoren und Prozentsätze werfen und zählen nie als 0;
+ *   für "nicht angegeben" gibt es {@see ofNullable()}.
  * - {@see plus()}/{@see minus()}/{@see compareTo()} arbeiten wie bisher auf
- *   der Skala des linken Operanden (nicht auf der größeren Skala).
+ *   der Skala des linken Operanden (nicht auf der größeren Skala). Bei gemischten
+ *   Skalen hängt das Ergebnis also von der Seite ab: 1.00 gegen 1.004 ergibt 0,
+ *   1.004 gegen 1.00 ergibt 1. Exakt vergleicht {@see getDecimal()}.
  *
  * @example
  * ```php
@@ -305,9 +307,9 @@ final class Money implements JsonSerializable, Stringable {
      *
      * Arbeitet in Minor Units, sodass die Summe der Teile exakt dem Original
      * entspricht (keine verlorenen/erzeugten Cent). Restbeträge werden der Reihe
-     * nach auf die ersten Anteile verteilt.
+     * nach auf die ersten Anteile verteilt; ein Anteil mit Verhältnis 0 bleibt 0.
      *
-     * @param int ...$ratios Positive Verhältniszahlen (mind. eine, Summe > 0).
+     * @param int ...$ratios Verhältniszahlen >= 0 (mind. eine, Summe > 0).
      * @return list<self> Die Teilbeträge in Reihenfolge der Verhältnisse.
      */
     public function allocate(int ...$ratios): array {
@@ -315,35 +317,38 @@ final class Money implements JsonSerializable, Stringable {
             self::logErrorAndThrow(InvalidArgumentException::class, "allocate() benötigt mindestens ein Verhältnis.");
         }
 
-        $total = 0;
+        // In bcmath, weil Betrag × Verhältnis den Bereich von int überschreiten kann.
+        $total = '0';
         foreach ($ratios as $ratio) {
             if ($ratio < 0) {
                 self::logErrorAndThrow(InvalidArgumentException::class, "Verhältniszahlen dürfen nicht negativ sein.");
             }
-            $total += $ratio;
+            $total = bcadd($total, (string) $ratio, 0);
         }
-        if ($total <= 0) {
+        if (bccomp($total, '0', 0) <= 0) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Die Summe der Verhältniszahlen muss größer als 0 sein.");
         }
 
-        $sign = $this->isNegative() ? -1 : 1;
-        $amountMinor = abs($this->getMinorAmount());
-
-        $shares = [];
-        $allocated = 0;
-        foreach ($ratios as $ratio) {
-            $share = intdiv($amountMinor * $ratio, $total);
-            $shares[] = $share;
-            $allocated += $share;
-        }
+        $ratios = array_values($ratios);
+        $minor = NumberHelper::absPrecise($this->minorUnits());
+        $shares = array_map(static fn (int $ratio): string => bcdiv(bcmul($minor, (string) $ratio, 0), $total, 0), $ratios);
 
         // Restcent der Reihe nach verteilen (Summe bleibt exakt erhalten).
-        $remainder = $amountMinor - $allocated;
-        for ($i = 0; $i < $remainder; $i++) {
-            $shares[$i] += 1;
+        $remainder = (int) bcsub($minor, NumberHelper::sumPrecise($shares), 0);
+        foreach ($shares as $i => $share) {
+            if ($remainder > 0 && $ratios[$i] > 0) {
+                $shares[$i] = bcadd($share, '1', 0);
+                $remainder--;
+            }
         }
 
-        return array_values(array_map(fn (int $minor): self => self::ofMinor($sign * $minor, $this->currency, $this->getScale()), $shares));
+        $scale = $this->getScale();
+        $divisor = bcpow('10', (string) $scale);
+        if ($this->isNegative()) {
+            $divisor = NumberHelper::negatePrecise($divisor);
+        }
+
+        return array_map(fn (string $share): self => new self(Decimal::of(bcdiv($share, $divisor, $scale), $scale), $this->currency), $shares);
     }
 
     /**
@@ -396,7 +401,8 @@ final class Money implements JsonSerializable, Stringable {
 
     /**
      * Vergleicht zwei Beträge derselben Währung (wie bisher auf der Skala
-     * DIESES Betrags).
+     * DIESES Betrags). Bei gemischten Skalen exakt vergleichen:
+     * `$a->getDecimal()->compareTo($b->getDecimal())`.
      *
      * @return int -1, 0 oder 1.
      */
@@ -472,10 +478,23 @@ final class Money implements JsonSerializable, Stringable {
 
     /**
      * Betrag in Minor Units (Cent). Exakt, da der Betrag genau $scale Stellen hat.
+     *
+     * @throws OverflowException Wenn der Betrag nicht in int passt; (int) lieferte still PHP_INT_MAX.
      */
     public function getMinorAmount(): int {
-        $factor = bcpow('10', (string) $this->getScale()); // 10^scale als numeric-string
-        return (int) NumberHelper::multiplyPrecise($this->amount->getValue(), $factor, 0, RoundingMode::Truncate);
+        $minor = $this->minorUnits();
+        if (bccomp($minor, (string) PHP_INT_MAX, 0) > 0 || bccomp($minor, (string) PHP_INT_MIN, 0) < 0) {
+            self::logErrorAndThrow(OverflowException::class, "Betrag passt nicht als Ganzzahl in Minor Units: {$this}");
+        }
+
+        return (int) $minor;
+    }
+
+    /**
+     * @return numeric-string Betrag in Minor Units, ohne Grenze durch int.
+     */
+    private function minorUnits(): string {
+        return bcmul($this->amount->getValue(), bcpow('10', (string) $this->getScale()), 0);
     }
 
     public function getCurrency(): CurrencyCode {
@@ -635,9 +654,15 @@ final class Money implements JsonSerializable, Stringable {
      *
      * @param numeric-string|int|float $value
      * @return numeric-string
+     * @throws InvalidArgumentException Bei nicht deutbarem Wert ("19 %", ""), der sonst als 0 rechnete.
      */
     private static function numericString(string|int|float $value): string {
-        return NumberHelper::normalizeDecimalString(is_float($value) ? sprintf('%.14F', $value) : (string) $value);
+        $canonical = NumberHelper::normalizeDecimalStringOrNull(is_float($value) ? sprintf('%.14F', $value) : (string) $value, null, false);
+        if ($canonical === null) {
+            self::logErrorAndThrow(InvalidArgumentException::class, "Kein deutbarer Zahlenwert: '{$value}'");
+        }
+
+        return $canonical;
     }
 
     private function assertSameCurrency(self $other): void {

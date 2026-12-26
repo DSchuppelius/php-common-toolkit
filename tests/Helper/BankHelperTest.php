@@ -95,9 +95,8 @@ class BankHelperTest extends BaseTestCase {
         $this->assertTrue(BankHelper::checkIBAN($ibanGermany));
     }
 
-    public function test_generate_iban_keeps_the_spelling_and_pads_check_digits(): void {
+    public function test_generate_iban_pads_check_digits(): void {
         $this->assertSame('GB29NWBK60161331926819', BankHelper::generateIBAN('GB', 'NWBK60161331926819'));
-        $this->assertSame('GB29nwbk60161331926819', BankHelper::generateIBAN('GB', 'nwbk60161331926819'));
         $this->assertSame('DE09123456780001234567', BankHelper::generateIBAN('DE', '123456780001234567'));
         $this->assertTrue(BankHelper::checkIBAN('de09 1234 5678 0001 2345 67'));
         $this->assertFalse(BankHelper::checkIBAN('DE10123456780001234567'));
@@ -573,5 +572,52 @@ class BankHelperTest extends BaseTestCase {
             $this->assertSame('DE89370400440532013000', BankHelper::extractIBAN('DE89370400440532013000EURund', true, $spaceTolerant), 'Währung angeklebt, wie bisher');
             $this->assertNull(BankHelper::extractIBAN('DE89370400440532013000ABC', true, $spaceTolerant), 'gleiche Schreibweise angeklebt bleibt keine IBAN');
         }
+    }
+
+    /** Ein Zeilenumbruch am Ende bräche in zeilenorientierten Ausgaben (MT940, DATEV, CSV) den Satz um. */
+    public function test_a_trailing_line_break_is_no_valid_bank_data(): void {
+        $this->assertFalse(BankHelper::isBLZ("37040044\n"));
+        $this->assertFalse(BankHelper::isKTO("0532013000\n"));
+        $this->assertFalse(BankHelper::isBIC("COBADEFFXXX\n"));
+        $this->assertFalse(BankHelper::hasBICFormat("COBADEFF\n"));
+        $this->assertFalse(BankHelper::isIBANAnon("DEXX30020900532XXXX486\n"));
+    }
+
+    /** ISO 9362 kennt nur Großbuchstaben; {@see BankHelper::normalizeBIC()} schreibt sie groß. */
+    public function test_a_lower_case_branch_code_is_no_bic(): void {
+        $this->assertFalse(BankHelper::isBIC('COBADEFFxxx'));
+        $this->assertTrue(BankHelper::isBIC((string) BankHelper::normalizeBIC('COBADEFFxxx')));
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     */
+    public static function incompleteAccounts(): array {
+        return [
+            'leere BLZ' => ['', '532013000', 'Ungültige BLZ'],
+            'BLZ zu kurz' => ['3704004', '532013000', 'Ungültige BLZ'],
+            'BLZ zu lang' => ['370400440', '532013000', 'Ungültige BLZ'],
+            'leere Kontonummer' => ['37040044', '', 'Ungültige Kontonummer'],
+            'Kontonummer ohne Ziffern' => ['37040044', 'unbekannt', 'Ungültige Kontonummer'],
+            'Kontonummer zu lang' => ['37040044', '12345678901', 'Ungültige Kontonummer'],
+        ];
+    }
+
+    /** Aufgefüllt entstünde aus unvollständigen Angaben eine prüfzifferngültige IBAN eines fremden Kontos. */
+    #[DataProvider('incompleteAccounts')]
+    public function test_generate_german_iban_rejects_incomplete_accounts(string $blz, string $kto, string $message): void {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        BankHelper::generateGermanIBAN($blz, $kto);
+    }
+
+    public function test_generate_german_iban_accepts_grouped_numbers(): void {
+        $this->assertSame('DE89370400440532013000', BankHelper::generateGermanIBAN('370 400 44', '532 013 000'));
+    }
+
+    public function test_generated_ibans_pass_the_format_check(): void {
+        $iban = BankHelper::generateIBAN('gb', 'nwbk60161331926819');
+        $this->assertSame('GB29NWBK60161331926819', $iban);
+        $this->assertTrue(BankHelper::isIBAN($iban));
     }
 }

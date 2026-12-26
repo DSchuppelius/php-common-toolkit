@@ -80,4 +80,9 @@ class LeiTest extends BaseTestCase {
         $this->assertSame(self::VALID, (string) $lei);
         $this->assertSame('"' . self::VALID . '"', json_encode($lei));
     }
+
+    public function test_foreign_characters_are_not_dropped(): void {
+        $this->assertNull(Lei::tryFrom(self::VALID . '!'));
+        $this->assertSame(self::VALID, Lei::tryFrom(" 5493 001k-jtii GC8Y 1R12\n")?->getValue());
+    }
 }

@@ -331,10 +331,18 @@ enum CountryCode: string {
         };
     }
 
+    /**
+     * Prüft, ob das Land als EU-Mitglied den Euro als Währung führt (Eurozone,
+     * Stand 26.12.2026: 21 Staaten, zuletzt Bulgarien zum 01.01.2026).
+     *
+     * Andorra, Monaco, San Marino und der Vatikan nutzen den Euro nach
+     * Währungsabkommen, Kosovo und Montenegro einseitig; sie zählen hier nicht.
+     */
     public function hasEuroCurrency(): bool {
         return match ($this) {
             self::Austria,
             self::Belgium,
+            self::Bulgaria,
             self::Cyprus,
             self::Estonia,
             self::Finland,
@@ -1057,6 +1065,9 @@ enum CountryCode: string {
     /**
      * Prüft, ob das Land am SEPA-System teilnimmt.
      *
+     * Stand 26.12.2026: 41 Staaten sowie deren zugehörige Gebiete; zuletzt kamen
+     * Albanien, Montenegro, Moldau, Nordmazedonien und Serbien dazu.
+     *
      * @return bool True, wenn das Land SEPA-Teilnehmer ist.
      */
     public function isSEPA(): bool {
@@ -1101,6 +1112,11 @@ enum CountryCode: string {
             self::HolySee,
             self::UnitedKingdomOfGreatBritainAndNorthernIreland,
             self::Gibraltar,
+            self::Albania,
+            self::MoldovaRepublicOf,
+            self::Montenegro,
+            self::NorthMacedonia,
+            self::Serbia,
             // Territorien
             self::Guernsey,
             self::IsleOfMan,

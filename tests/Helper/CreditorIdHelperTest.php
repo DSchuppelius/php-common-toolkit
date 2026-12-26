@@ -217,4 +217,16 @@ class CreditorIdHelperTest extends BaseTestCase {
         // Unbekanntes Land
         $this->assertNull(CreditorIdHelper::getExpectedLength('XX'));
     }
+
+    /** Die eigene Ausgabe von {@see CreditorIdHelper::format()} ist eine gültige Eingabe. */
+    public function test_the_formatted_creditor_id_is_valid(): void {
+        $this->assertTrue(CreditorIdHelper::validateCreditorId(CreditorIdHelper::format('DE98ZZZ09999999999')));
+        $this->assertTrue(CreditorIdHelper::isGermanCreditorId('DE98 ZZZ 0999 9999 999'));
+        $this->assertFalse(CreditorIdHelper::validateCreditorId('DE97 ZZZ 0999 9999 999'));
+    }
+
+    public function test_a_trailing_line_break_is_no_creditor_id(): void {
+        $this->assertFalse(CreditorIdHelper::isCreditorId("DE98ZZZ09999999999\n"));
+        $this->assertFalse(CreditorIdHelper::validateCreditorId("DE98ZZZ09999999999\n"));
+    }
 }

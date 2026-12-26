@@ -75,12 +75,12 @@ final class Lei implements JsonSerializable, Stringable {
             return null;
         }
 
-        $normalized = strtoupper(CompanyIdHelper::normalizeLEI(trim($value)));
-        if ($normalized === '' || !CompanyIdHelper::validateLEI($normalized)) {
+        $value = trim($value);
+        if (!CompanyIdHelper::validateLEI($value)) {
             return null;
         }
 
-        return new self($normalized);
+        return new self(CompanyIdHelper::normalizeLEI($value));
     }
 
     // ========================================================================

@@ -100,6 +100,7 @@ class CheckDigitHelperTest extends BaseTestCase {
             'Umlaut' => ['ÄMT'],
             'Vorzeichen' => ['+12'],
             'Dezimalpunkt' => ['1.5'],
+            'Zeilenumbruch am Ende' => ["3704\n"],
         ];
     }
 

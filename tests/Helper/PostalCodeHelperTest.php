@@ -14,6 +14,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\CountryCode;
 use CommonToolkit\Helper\Data\PostalCodeHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class PostalCodeHelperTest extends BaseTestCase {
@@ -265,5 +266,62 @@ class PostalCodeHelperTest extends BaseTestCase {
 
         // Zu kurz
         $this->assertFalse(PostalCodeHelper::isValid('AB', 'XX'));
+    }
+
+    public function test_a_trailing_line_break_is_no_postal_code(): void {
+        foreach (['DE' => '12345', 'AT' => '1010', 'NL' => '1234 AB', 'GB' => 'SW1A 1AA', 'IE' => 'D02 AF30', 'PT' => '1000-001', 'US' => '12345-6789', 'CA' => 'K1A 0B1', 'XX' => 'ABC123'] as $country => $code) {
+            $this->assertTrue(PostalCodeHelper::isValid($code, $country), $country);
+            $this->assertFalse(PostalCodeHelper::isValid($code . "\n", $country), $country);
+        }
+    }
+
+    /**
+     * @return array<string, array{string, ?string}>
+     */
+    public static function germanStates(): array {
+        return [
+            'Lüneburg' => ['21335', 'NI'],
+            'Aschaffenburg' => ['63739', 'BY'],
+            'Altenburg' => ['04600', 'TH'],
+            'Bremerhaven' => ['27568', 'HB'],
+            'Bremen' => ['28359', 'HB'],
+            'Delmenhorst' => ['27749', 'NI'],
+            'Neu-Ulm' => ['89231', 'BY'],
+            'Ulm' => ['89073', 'BW'],
+            'Lindau' => ['88131', 'BY'],
+            'Würzburg' => ['97070', 'BY'],
+            'Bad Mergentheim' => ['97980', 'BW'],
+            'Hoyerswerda' => ['02977', 'SN'],
+            'Kiel' => ['24103', 'SH'],
+            'Mainz' => ['55116', 'RP'],
+            'Saarbrücken' => ['66111', 'SL'],
+            'Magdeburg' => ['39104', 'ST'],
+            'Göttingen' => ['37073', 'NI'],
+            'Kassel' => ['34117', 'HE'],
+            'Heilbad Heiligenstadt' => ['37308', 'TH'],
+            'Höxter' => ['37671', 'NW'],
+            'nicht vergeben' => ['05000', null],
+        ];
+    }
+
+    #[DataProvider('germanStates')]
+    public function test_german_state_of_known_cities(string $postalCode, ?string $state): void {
+        $this->assertSame($state, PostalCodeHelper::getGermanState($postalCode));
+    }
+
+    /** Überlappten sich Bereiche, hinge das Ergebnis an der Reihenfolge der Tabelle. */
+    public function test_german_regions_do_not_overlap(): void {
+        /** @var array<string, array<int, array{int, int}>> $regions */
+        $regions = (new \ReflectionClassConstant(PostalCodeHelper::class, 'GERMAN_PLZ_REGIONS'))->getValue();
+        $this->assertCount(16, $regions);
+
+        $ranges = array_merge(...array_values($regions));
+        sort($ranges);
+        $end = 0;
+        foreach ($ranges as [$from, $until]) {
+            $this->assertGreaterThan($end, $from);
+            $this->assertGreaterThanOrEqual($from, $until);
+            $end = $until;
+        }
     }
 }
