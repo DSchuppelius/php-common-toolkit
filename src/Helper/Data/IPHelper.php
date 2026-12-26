@@ -181,6 +181,19 @@ class IPHelper extends HelperAbstract {
     }
 
     /**
+     * Prüft, ob die IP-Adresse weltweit erreichbar ist. Strenger als
+     * {@see isPublicIP()}: Auch Adressen aus Provider-Netzen (100.64.0.0/10),
+     * Dokumentations- und Übergangsbereiche fallen heraus. Für den Schutz vor
+     * Abrufen interner Adressen (SSRF) ist das die richtige Prüfung.
+     *
+     * @param string|null $value Die zu prüfende IP-Adresse.
+     * @return bool True, wenn die Adresse weltweit erreichbar ist.
+     */
+    public static function isGlobalIP(?string $value): bool {
+        return self::isPublicIP($value) && filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false;
+    }
+
+    /**
      * Prüft, ob eine IP-Adresse in einem CIDR-Bereich liegt.
      *
      * @param string $ip Die zu prüfende IP-Adresse.

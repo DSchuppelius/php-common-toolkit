@@ -234,4 +234,30 @@ class FolderTest extends BaseTestCase {
         $this->assertNotNull($kept);
         $this->assertDirectoryDoesNotExist($kept);
     }
+
+    // ===== stille Varianten =====
+
+    public function test_try_delete_removes_only_empty_directories(): void {
+        $dir = $this->testDir . '/leer';
+        mkdir($dir);
+        file_put_contents($dir . '/inhalt.txt', 'x');
+
+        $this->assertFalse(Folder::tryDelete($dir));
+        $this->assertFileExists($dir . '/inhalt.txt');
+
+        unlink($dir . '/inhalt.txt');
+        $this->assertTrue(Folder::tryDelete($dir));
+        $this->assertDirectoryDoesNotExist($dir);
+        $this->assertFalse(Folder::tryDelete($dir));
+    }
+
+    public function test_access_checks_without_logging_give_the_same_answer(): void {
+        $file = $this->testDir . '/datei.txt';
+        file_put_contents($file, 'x');
+
+        foreach ([$this->testDir => true, $this->testDir . '/fehlt' => false, $file => false] as $path => $expected) {
+            $this->assertSame($expected, Folder::isReadable($path, logging: false), $path);
+            $this->assertSame($expected, Folder::isWritable($path, logging: false), $path);
+        }
+    }
 }

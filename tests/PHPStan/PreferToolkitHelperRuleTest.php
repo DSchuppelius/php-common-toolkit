@@ -37,10 +37,10 @@ class PreferToolkitHelperRuleTest extends RuleTestCase {
     public function test_meldet_rohe_aufrufe_mit_dem_passenden_helfer(): void {
         $this->analyse([__DIR__ . '/data/helper-calls.php'], [
             [self::message('is_file', 'File::isFile()'), 11],
-            [self::message('file_get_contents', 'File::read() oder File::readPartial()'), 12],
+            [self::message('file_get_contents', 'File::read(), File::tryRead() oder File::readPartial()'), 12],
             [self::message('number_format', 'NumberHelper::toGermanFormat() oder NumberHelper::toUSFormat()'), 13],
-            [self::message('json_decode', 'JsonHelper::decode() oder JsonFile::decode()'), 14],
-            [self::message('filter_var', 'IPHelper::isValidIP() oder IPHelper::isPublicIP()'), 15],
+            [self::message('json_decode', 'JsonHelper::decode(), JsonHelper::tryDecode() oder JsonFile::decode()'), 14],
+            [self::message('filter_var', 'IPHelper::isValidIP(), IPHelper::isPublicIP() oder IPHelper::isGlobalIP()'), 15],
             [self::message('filter_var', 'EmailHelper::isEmail()'), 16],
             [self::message('pathinfo', 'File::extension() oder File::isExtension()'), 17],
         ]);

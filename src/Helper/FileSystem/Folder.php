@@ -338,6 +338,19 @@ class Folder extends HelperAbstract implements FileSystemInterface {
     }
 
     /**
+     * Entfernt ein leeres Verzeichnis, wenn das gelingt: false statt Ausnahme und
+     * ohne Protokolleintrag, wenn es fehlt, gesperrt oder nicht leer ist. Inhalt
+     * wird nie gelöscht. Für Aufräumarbeiten, deren Fehlschlag den eigentlichen
+     * Fehler nicht verdecken darf.
+     *
+     * @param string $directory Das zu löschende Verzeichnis.
+     * @return bool True, wenn dieser Aufruf das Verzeichnis entfernt hat.
+     */
+    public static function tryDelete(string $directory): bool {
+        return @rmdir($directory);
+    }
+
+    /**
      * Entfernt einen symbolischen Link, ohne sein Ziel anzufassen.
      *
      * @throws Exception Wenn der Link nicht entfernt werden kann.
@@ -905,9 +918,14 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * Überprüft, ob ein Verzeichnis lesbar ist.
      *
      * @param string $directory Der Pfad des Verzeichnisses.
+     * @param bool $logging Ob Protokollierung aktiviert ist (Standard: true). Mit false
+     *                      meldet auch eine Sperre durch open_basedir nichts.
      * @return bool True, wenn das Verzeichnis lesbar ist, andernfalls false.
      */
-    public static function isReadable(string $directory): bool {
+    public static function isReadable(string $directory, bool $logging = true): bool {
+        if (!$logging) {
+            return !File::isWindowsReservedName($directory) && @is_dir($directory) && @is_readable($directory);
+        }
         $directory = self::getRealPath($directory);
         if (!self::exists($directory)) {
             return self::logErrorAndReturn(false, "Verzeichnis existiert nicht: $directory");
@@ -922,9 +940,14 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * Überprüft, ob ein Verzeichnis beschreibbar ist.
      *
      * @param string $directory Der Pfad des Verzeichnisses.
+     * @param bool $logging Ob Protokollierung aktiviert ist (Standard: true). Mit false
+     *                      meldet auch eine Sperre durch open_basedir nichts.
      * @return bool True, wenn das Verzeichnis beschreibbar ist, andernfalls false.
      */
-    public static function isWritable(string $directory): bool {
+    public static function isWritable(string $directory, bool $logging = true): bool {
+        if (!$logging) {
+            return !File::isWindowsReservedName($directory) && @is_dir($directory) && @is_writable($directory);
+        }
         $directory = self::getRealPath($directory);
         if (!self::exists($directory)) {
             return self::logErrorAndReturn(false, "Verzeichnis existiert nicht: $directory");
