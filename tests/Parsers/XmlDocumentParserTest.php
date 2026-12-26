@@ -175,4 +175,14 @@ class XmlDocumentParserTest extends TestCase {
         $this->assertArrayHasKey('@attributes', $array);
         $this->assertSame('1', $array['@attributes']['id']);
     }
+
+    public function test_to_array_keeps_the_text_of_mixed_content(): void {
+        $doc = XmlDocumentParser::fromString('<root><p id="1">Text <b>fett</b> Rest</p><q> <b>x</b> </q></root>');
+
+        $this->assertSame([
+            'p' => ['@attributes' => ['id' => '1'], '#value' => 'Text fett Rest', 'b' => ['#value' => 'fett']],
+            'q' => ['b' => ['#value' => 'x']],
+        ], XmlDocumentParser::toArray($doc));
+        $this->assertSame('Text fett Rest', XmlDocumentParser::xpathValue($doc, '//p'));
+    }
 }

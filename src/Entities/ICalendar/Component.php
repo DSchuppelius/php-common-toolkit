@@ -16,6 +16,7 @@ use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
 use IntlTimeZone;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -170,10 +171,16 @@ abstract class Component {
         return $interval;
     }
 
+    /** @throws InvalidArgumentException for a rule {@see RecurrenceRule} cannot resolve */
     public function getRecurrenceRule(): ?RecurrenceRule {
-        $value = $this->getProperty('RRULE')?->getValue();
+        $value = $this->getProperty('RRULE')?->getValue() ?? '';
+        $start = $this->getProperty('DTSTART');
+        if ($start !== null && self::isDateValue($start)) {
+            // RFC 5545 §3.3.10: Ohne Uhrzeit in DTSTART sind diese Teile zu übergehen.
+            $value = preg_replace('/(?<![^:;])BY(?:HOUR|MINUTE|SECOND)=[^;]*/i', '', $value) ?? $value;
+        }
 
-        return $value === null || trim($value) === '' ? null : RecurrenceRule::fromString($value);
+        return trim($value) === '' ? null : RecurrenceRule::fromString($value);
     }
 
     public function getRecurrenceId(DateTimeZone $default): ?DateTimeImmutable {
@@ -242,7 +249,7 @@ abstract class Component {
     }
 
     private static function parseDate(string $value, Property $property, DateTimeZone $default): ?DateTimeImmutable {
-        if (preg_match('/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/', trim($value), $m) !== 1) {
+        if (preg_match('/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/', trim($value), $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             return null;
         }
         $zone = ($m[7] ?? '') === 'Z' ? new DateTimeZone('UTC') : (self::zoneOf($property->getParameter('TZID')) ?? $default);

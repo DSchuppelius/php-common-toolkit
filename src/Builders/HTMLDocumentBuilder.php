@@ -216,12 +216,12 @@ class HTMLDocumentBuilder {
     }
 
     /**
-     * Fügt ein Element mit Raw-HTML-Inhalt hinzu (nicht escaped).
+     * Fügt ein div mit fertigem HTML hinzu (nicht escaped).
+     *
+     * HTML aus fremder Quelle vorher mit dem HTMLSanitizer bereinigen.
      */
     public function rawHtml(string $html): self {
-        // Wrapper-div mit Raw-Content
-        $element = new Element('div', $html);
-        $this->bodyElements[] = $element;
+        $this->addElement(Element::raw('div', $html));
         return $this;
     }
 

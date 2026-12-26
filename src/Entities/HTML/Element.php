@@ -12,10 +12,14 @@ declare(strict_types=1);
 
 namespace CommonToolkit\Entities\HTML;
 
+use InvalidArgumentException;
+
 /**
  * Repräsentiert ein HTML-Element.
  *
  * Immutable Value Object für HTML-Elemente mit Attributen und Kind-Elementen.
+ * Text zwischen Kind-Elementen („Login bei <b>Ihrer</b> Bank“) steht in
+ * {@see getNodes()} und in der Ausgabe an seiner Stelle.
  */
 class Element {
     /** @var string[] Self-closing Tags die kein </tag> benötigen */
@@ -36,6 +40,12 @@ class Element {
         'wbr',
     ];
 
+    /** Browser lesen den Inhalt als Code: Entities bleiben darin wörtlich stehen. */
+    private const RAW_TEXT_ELEMENTS = ['script', 'style'];
+
+    /** Ohne ENT_SUBSTITUTE leert ein ungültiges Byte den ganzen Text. */
+    private const ESCAPE_FLAGS = ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5;
+
     private string $tag;
     private ?string $content;
 
@@ -46,6 +56,12 @@ class Element {
     private array $children;
 
     private ?string $text;
+
+    /** @var list<Element|string>|null Mischinhalt in Dokumentreihenfolge; `null`, wenn Inhalt oder Kind-Elemente alles sagen */
+    private ?array $nodes = null;
+
+    /** Texte des Elements sind fertiges HTML. */
+    private bool $raw = false;
 
     /**
      * @param string $tag HTML-Tag-Name
@@ -93,6 +109,35 @@ class Element {
         return new self($tag, null, [], $children);
     }
 
+    /**
+     * Erstellt ein Element mit Mischinhalt: Texte und Kind-Elemente in Dokumentreihenfolge.
+     *
+     * @param list<Element|string> $nodes
+     * @param array<string, string|bool> $attributes
+     * @param string|null $text Gesamttext, falls er mehr Leerraum enthält als $nodes
+     */
+    public static function withNodes(string $tag, array $nodes, array $attributes = [], ?string $text = null): self {
+        $element = new self($tag, null, $attributes, array_values(array_filter($nodes, static fn (Element|string $node): bool => $node instanceof self)), $text);
+        $element->nodes = $nodes;
+
+        return $element;
+    }
+
+    /**
+     * Erstellt ein Element mit fertigem HTML als Inhalt.
+     *
+     * {@see render()} gibt $html unverändert aus: HTML aus fremder Quelle vorher
+     * mit dem HTMLSanitizer bereinigen.
+     *
+     * @param array<string, string|bool> $attributes
+     */
+    public static function raw(string $tag, string $html, array $attributes = []): self {
+        $element = new self($tag, $html, $attributes);
+        $element->raw = true;
+
+        return $element;
+    }
+
     public function getTag(): string {
         return $this->tag;
     }
@@ -111,11 +156,17 @@ class Element {
         if ($this->text !== null) {
             return $this->text;
         }
-        if ($this->content !== null) {
-            return $this->content;
-        }
 
-        return implode('', array_map(static fn (Element $child): string => $child->getText(), $this->children));
+        return implode('', array_map(static fn (Element|string $node): string => is_string($node) ? $node : $node->getText(), $this->getNodes()));
+    }
+
+    /**
+     * Texte und Kind-Elemente in Dokumentreihenfolge.
+     *
+     * @return list<Element|string>
+     */
+    public function getNodes(): array {
+        return $this->nodes ?? ($this->content !== null ? [$this->content] : array_values($this->children));
     }
 
     /**
@@ -155,31 +206,44 @@ class Element {
      * Gibt eine neue Instanz mit zusätzlichem Attribut zurück.
      */
     public function withAttribute(string $name, string|bool $value): self {
-        $attributes = $this->attributes;
-        $attributes[$name] = $value;
-        return new self($this->tag, $this->content, $attributes, $this->children, $this->text);
+        $clone = clone $this;
+        $clone->attributes[$name] = $value;
+        return $clone;
     }
 
     /**
      * Gibt eine neue Instanz mit zusätzlichem Kind-Element zurück.
      */
     public function withChild(Element $child): self {
-        $children = $this->children;
-        $children[] = $child;
-        return new self($this->tag, $this->content, $this->attributes, $children);
+        return $this->appendChildren([$child]);
     }
 
     /**
      * Gibt eine neue Instanz mit zusätzlichen Kind-Elementen zurück.
      *
+     * Sie stehen hinter dem vorhandenen Inhalt, auch hinter Text.
+     *
      * @param Element[] $newChildren
      */
     public function appendChildren(array $newChildren): self {
-        return new self($this->tag, $this->content, $this->attributes, array_merge($this->children, $newChildren));
+        if ($newChildren === []) {
+            return $this;
+        }
+        $clone = clone $this;
+        $clone->children = array_merge($this->children, $newChildren);
+        $clone->text = null;
+        if ($this->nodes !== null || $this->content !== null) {
+            $clone->nodes = array_merge($this->getNodes(), array_values($newChildren));
+        }
+        return $clone;
     }
 
     /**
      * Gibt eine neue Instanz mit geändertem Inhalt zurück.
+     *
+     * Der Inhalt ersetzt allen Text, auch den zwischen Kind-Elementen, und steht
+     * in der Ausgabe an deren Stelle; mit `null` bleiben nur die Kind-Elemente.
+     * Er ist immer Text, auch nach {@see raw()}.
      */
     public function withContent(?string $content): self {
         return new self($this->tag, $content, $this->attributes, $this->children);
@@ -215,21 +279,35 @@ class Element {
 
     /**
      * Rendert das Element als HTML-String.
+     *
+     * Text wird maskiert, außer in `script` und `style`: Dort kann er nur das
+     * Element nicht beenden (`</script` wird zu `<\/script`). Mischinhalt steht
+     * auch mit $pretty in einer Zeile, weil Einrückung darin sichtbar wäre.
+     *
+     * @throws InvalidArgumentException Bei einem Tag- oder Attributnamen, der aus seiner Stelle ausbricht
      */
     public function render(bool $pretty = false, int $indent = 0): string {
+        return $this->renderNode($pretty, $indent, false);
+    }
+
+    /**
+     * Rendert das Element als HTML-String mit Raw-Content (nicht escaped).
+     *
+     * @throws InvalidArgumentException Bei einem Tag- oder Attributnamen, der aus seiner Stelle ausbricht
+     */
+    public function renderRaw(bool $pretty = false, int $indent = 0): string {
+        return $this->renderNode($pretty, $indent, true);
+    }
+
+    private function renderNode(bool $pretty, int $indent, bool $raw): string {
+        // Der Name endet für Browser an Leerraum, `/` und `>`.
+        if (preg_match('~^[a-z][^\s\x00-\x1F/>]*$~Diu', $this->tag) !== 1) {
+            throw new InvalidArgumentException("Ungültiger Tag-Name: '{$this->tag}'");
+        }
         $indentation = $pretty ? str_repeat('  ', $indent) : '';
         $newline = $pretty ? "\n" : '';
 
-        $html = $indentation . '<' . $this->tag;
-
-        // Attribute rendern
-        foreach ($this->attributes as $name => $value) {
-            if ($value === true) {
-                $html .= ' ' . htmlspecialchars($name, ENT_QUOTES | ENT_HTML5);
-            } elseif ($value !== false) {
-                $html .= ' ' . htmlspecialchars($name, ENT_QUOTES | ENT_HTML5) . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_HTML5) . '"';
-            }
-        }
+        $html = $indentation . '<' . $this->tag . self::renderAttributes($this->attributes);
 
         // Void-Elemente haben kein Closing-Tag
         if ($this->isVoid()) {
@@ -238,56 +316,49 @@ class Element {
 
         $html .= '>';
 
-        // Inhalt oder Kinder rendern
-        if ($this->content !== null) {
-            $html .= htmlspecialchars($this->content, ENT_QUOTES | ENT_HTML5);
-        } elseif (!empty($this->children)) {
+        if ($this->nodes === null && $this->content === null && $this->children !== []) {
             $html .= $newline;
             foreach ($this->children as $child) {
-                $html .= $child->render($pretty, $indent + 1);
+                $html .= $child->renderNode($pretty, $indent + 1, $raw);
             }
             $html .= $indentation;
+        } else {
+            foreach ($this->getNodes() as $node) {
+                $html .= is_string($node) ? $this->renderText($node, $raw || $this->raw) : $node->renderNode(false, 0, $raw);
+            }
         }
 
-        $html .= '</' . $this->tag . '>' . $newline;
+        return $html . '</' . $this->tag . '>' . $newline;
+    }
 
-        return $html;
+    private function renderText(string $text, bool $raw): string {
+        if (in_array($this->tag, self::RAW_TEXT_ELEMENTS, true)) {
+            return preg_replace("~</(?={$this->tag})~i", '<\/', $text) ?? '';
+        }
+
+        return $raw ? $text : htmlspecialchars($text, self::ESCAPE_FLAGS);
     }
 
     /**
-     * Rendert das Element als HTML-String mit Raw-Content (nicht escaped).
+     * Attribute eines Start-Tags, jedes mit führendem Leerzeichen.
+     *
+     * @internal Auch für html und body des {@see Document}.
+     *
+     * @param array<string, string|bool> $attributes
+     * @throws InvalidArgumentException Bei einem Namen, der aus dem Attribut ausbricht
      */
-    public function renderRaw(bool $pretty = false, int $indent = 0): string {
-        $indentation = $pretty ? str_repeat('  ', $indent) : '';
-        $newline = $pretty ? "\n" : '';
-
-        $html = $indentation . '<' . $this->tag;
-
-        foreach ($this->attributes as $name => $value) {
-            if ($value === true) {
-                $html .= ' ' . htmlspecialchars($name, ENT_QUOTES | ENT_HTML5);
-            } elseif ($value !== false) {
-                $html .= ' ' . htmlspecialchars($name, ENT_QUOTES | ENT_HTML5) . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_HTML5) . '"';
+    public static function renderAttributes(array $attributes): string {
+        $html = '';
+        foreach ($attributes as $name => $value) {
+            if ($value === false) {
+                continue;
             }
-        }
-
-        if ($this->isVoid()) {
-            return $html . '>' . $newline;
-        }
-
-        $html .= '>';
-
-        if ($this->content !== null) {
-            $html .= $this->content; // Raw content, nicht escaped
-        } elseif (!empty($this->children)) {
-            $html .= $newline;
-            foreach ($this->children as $child) {
-                $html .= $child->renderRaw($pretty, $indent + 1);
+            // Ein Name endet für Browser an Leerraum, `/`, `>` und `=`; dahinter begänne ein weiteres Attribut.
+            if (preg_match('~^[^\s\x00-\x1F/>=]+$~Du', $name) !== 1) {
+                throw new InvalidArgumentException("Ungültiger Attributname: '$name'");
             }
-            $html .= $indentation;
+            $html .= ' ' . htmlspecialchars($name, self::ESCAPE_FLAGS) . ($value === true ? '' : '="' . htmlspecialchars((string) $value, self::ESCAPE_FLAGS) . '"');
         }
-
-        $html .= '</' . $this->tag . '>' . $newline;
 
         return $html;
     }

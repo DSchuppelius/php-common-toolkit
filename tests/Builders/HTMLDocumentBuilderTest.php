@@ -13,7 +13,9 @@ declare(strict_types=1);
 namespace Tests\Builders;
 
 use CommonToolkit\Builders\HTMLDocumentBuilder;
-use CommonToolkit\Entities\HTML\Document;
+use CommonToolkit\Entities\HTML\{Document, Element};
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class HTMLDocumentBuilderTest extends BaseTestCase {
@@ -305,5 +307,63 @@ class HTMLDocumentBuilderTest extends BaseTestCase {
         $this->assertStringContainsString('defer', $html);
         $this->assertStringContainsString('src="footer.js"', $html);
         $this->assertStringContainsString('console.log("test")', $html);
+    }
+
+    public function test_raw_html_is_not_escaped_and_stays_in_its_container(): void {
+        $html = HTMLDocumentBuilder::create('x')->startDiv(['id' => 'a'])->p('vorher')->rawHtml('<b>roh</b> &amp; <i>mehr</i>')->endDiv()->render(false);
+
+        $this->assertStringContainsString('<div id="a"><p>vorher</p><div><b>roh</b> &amp; <i>mehr</i></div></div>', $html);
+    }
+
+    public function test_only_raw_elements_skip_escaping(): void {
+        $raw = Element::raw('div', '<b>roh</b>', ['title' => '"']);
+
+        $this->assertSame('<div title="&quot;"><b>roh</b></div>', $raw->render());
+        $this->assertSame('<div title="&quot;" class="x"><b>roh</b><p>&lt;b&gt;</p></div>', $raw->withClass('x')->withChild(Element::create('p', '<b>'))->render());
+        // Neuer Inhalt ist wieder Text.
+        $this->assertSame('<div title="&quot;">&lt;i&gt;</div>', $raw->withContent('<i>')->render());
+    }
+
+    public function test_invalid_utf8_does_not_empty_the_output(): void {
+        $document = (new Document('x'))->withBodyAttribute('title', "\xE4")->withBodyNodes(["b \xE4", Element::withAttributes('p', ['title' => "c \xE4"], "d \xE4")]);
+
+        $this->assertStringContainsString("<body title=\"\u{FFFD}\">b \u{FFFD}<p title=\"c \u{FFFD}\">d \u{FFFD}</p></body>", $document->render(false));
+    }
+
+    public function test_inline_code_cannot_close_its_element(): void {
+        $payload = '"</script><img src=x>" </STYLE><p>';
+        $html = HTMLDocumentBuilder::create('x')->addInlineStyle($payload)->addHeadInlineScript($payload)->addInlineScript($payload)->render(false);
+
+        $this->assertStringContainsString('<style>"</script><img src=x>" <\/STYLE><p></style>', $html);
+        $this->assertSame(2, substr_count($html, '<script>"<\/script><img src=x>" </STYLE><p></script>'));
+    }
+
+    /** @return array<string, array{Element|Document}> */
+    public static function unsafeNames(): array {
+        return [
+            'Attribut mit Leerzeichen' => [Element::withAttributes('div', ['x onmouseover=alert(1) y' => 'v'])],
+            'Attribut mit Schrägstrich' => [Element::withAttributes('div', ['x/onclick' => true])],
+            'Attribut mit Tag-Ende' => [Element::withAttributes('div', ['x><script' => 'v'])],
+            'Attribut leer' => [Element::withAttributes('div', ['' => 'v'])],
+            'Attribut kein UTF-8' => [Element::withAttributes('div', ["\xE4" => 'x onclick=alert(1) '])],
+            'Tag mit Attribut' => [Element::create('img src=x onerror=alert(1)')],
+            'Tag mit Ziffer am Anfang' => [Element::create('1a')],
+            'Tag mit Zeilenende' => [Element::create("p\n")],
+            'Tag eines Kindes' => [Element::withChildren('div', [Element::create('a/b')])],
+            'html-Attribut' => [(new Document('x'))->withHtmlAttribute('a onload=b', 'v')],
+            'body-Attribut' => [(new Document('x'))->withBodyAttribute('a onload=b', 'v')],
+        ];
+    }
+
+    #[DataProvider('unsafeNames')]
+    public function test_names_that_would_break_out_are_rejected(Element|Document $node): void {
+        $this->expectException(InvalidArgumentException::class);
+        $node->render();
+    }
+
+    public function test_names_of_common_frameworks_are_allowed(): void {
+        $element = Element::withAttributes('x-card', ['@click.prevent' => 'open()', ':class' => 'a', 'data-id' => '1', 'xlink:href' => '#', '[(ngModel)]' => 'n', 'hidden' => false, 'a b' => false]);
+
+        $this->assertSame('<x-card @click.prevent="open()" :class="a" data-id="1" xlink:href="#" [(ngModel)]="n"></x-card>', $element->render());
     }
 }

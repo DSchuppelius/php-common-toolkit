@@ -14,10 +14,12 @@ namespace CommonToolkit\Parsers;
 
 use CommonToolkit\Entities\HTML\{Document, Element};
 use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
-use CommonToolkit\Helper\Data\HTML\{HTMLDepthLimiter, HTMLParserGuard};
+use CommonToolkit\Helper\Data\HTML\{HTMLDepthLimiter, HTMLParserGuard, HTMLSanitizerPolicy};
 use CommonToolkit\Helper\FileSystem\File;
 use DOMDocument;
 use DOMElement;
+use DOMNode;
+use DOMText;
 use DOMXPath;
 
 /**
@@ -25,6 +27,9 @@ use DOMXPath;
  *
  * Konvertiert HTML-Strings oder -Dateien in Document/Element-Objekte.
  * Unterstützt sowohl vollständige HTML-Dokumente als auch HTML-Fragmente.
+ *
+ * Text zwischen Kind-Elementen steht in getNodes(). Nicht übernommen werden
+ * Kommentare und Leerraum, der nur den Quelltext einrückt.
  *
  * Beispiel:
  * ```php
@@ -41,6 +46,13 @@ use DOMXPath;
 class HTMLDocumentParser {
     /** So tief bleibt die Schachtelung stehen, wenn libxml2 an ihr scheitert. */
     private const MAX_DEPTH = 200;
+
+    /** Elemente, die eine Zeile beenden oder selbst nicht zu sehen sind: Leerraum neben ihnen ist nur Einrückung. */
+    private const BLOCKS = [
+        ...HTMLSanitizerPolicy::DEFAULT_FLATTENED,
+        'p', 'ul', 'ol', 'menu', 'form', 'br', 'select', 'optgroup', 'option', 'colgroup', 'col',
+        'html', 'head', 'body', 'title', 'meta', 'link', 'base', 'script', 'style', 'template',
+    ];
 
     /**
      * Parst einen HTML-String zu einem Document-Objekt.
@@ -60,6 +72,9 @@ class HTMLDocumentParser {
 
     /**
      * Parst ein HTML-Fragment zu einem Array von Element-Objekten.
+     *
+     * Text außerhalb von Elementen ist nicht dabei; mit einem Element darum
+     * (`parseElement("<div>$html</div>")`) steht er in getNodes().
      *
      * @return Element[]
      */
@@ -166,10 +181,28 @@ class HTMLDocumentParser {
 
     /**
      * Extrahiert den Text-Inhalt (ohne HTML-Tags) aus einem HTML-String.
+     *
+     * Ohne den Inhalt von `script`, `style` und `template`; an Blockgrenzen steht
+     * ein Zeilenumbruch, sonst bleibt der Leerraum des Quelltexts. Lesbar
+     * aufbereitet (Listenpunkte, zusammengefasster Leerraum): StringHelper::htmlToText().
      */
     public static function extractText(string $html): string {
-        $dom = self::createDOMDocument($html);
-        return trim($dom->textContent ?? '');
+        $text = '';
+        self::appendText(self::createDOMDocument($html), $text);
+        return trim($text);
+    }
+
+    private static function appendText(DOMNode $parent, string &$text): void {
+        foreach ($parent->childNodes as $node) {
+            if ($node instanceof DOMText) {
+                $text .= $node->data;
+            } elseif ($node instanceof DOMElement && !in_array($node->tagName, ['script', 'style', 'template'], true)) {
+                $separator = in_array($node->tagName, self::BLOCKS, true) ? "\n" : '';
+                $text .= ctype_space(substr($text, -1)) ? '' : $separator;
+                self::appendText($node, $text);
+                $text .= ctype_space(substr($text, -1)) ? '' : $separator;
+            }
+        }
     }
 
     /**
@@ -272,7 +305,7 @@ class HTMLDocumentParser {
         $styles = [];
         $headScripts = [];
         $bodyScripts = [];
-        $bodyElements = [];
+        $bodyNodes = [];
         $htmlAttributes = [];
         $bodyAttributes = [];
 
@@ -319,13 +352,11 @@ class HTMLDocumentParser {
                     $bodyAttributes[$attr->name] = $attr->value;
                 }
 
-                foreach ($body->childNodes as $node) {
-                    if ($node instanceof DOMElement) {
-                        if ($node->tagName === 'script') {
-                            $bodyScripts[] = self::domElementToElement($node);
-                        } else {
-                            $bodyElements[] = self::domElementToElement($node);
-                        }
+                foreach (self::nodes($body) as $node) {
+                    if ($node instanceof Element && $node->getTag() === 'script') {
+                        $bodyScripts[] = $node;
+                    } else {
+                        $bodyNodes[] = $node;
                     }
                 }
             }
@@ -355,37 +386,54 @@ class HTMLDocumentParser {
             $doc = $doc->withBodyAttribute($name, $value);
         }
 
-        return $doc->withBodyElements($bodyElements);
+        return $doc->withBodyNodes($bodyNodes);
     }
 
     /**
      * Konvertiert ein DOMElement zu einem Element-Objekt.
      */
     private static function domElementToElement(DOMElement $domElement): Element {
-        $tag = $domElement->tagName;
         $attributes = [];
-        $children = [];
-        $content = null;
-
-        // Attribute extrahieren
         foreach ($domElement->attributes as $attr) {
             $attributes[$attr->name] = $attr->value;
         }
 
-        // Kinder oder Text-Inhalt
-        $hasElementChildren = false;
-        foreach ($domElement->childNodes as $child) {
-            if ($child instanceof DOMElement) {
-                $hasElementChildren = true;
-                $children[] = self::domElementToElement($child);
+        $text = $domElement->textContent;
+        if ($domElement->firstElementChild === null) {
+            return new Element($domElement->tagName, $text !== '' ? $text : null, $attributes, [], $text);
+        }
+
+        $nodes = self::nodes($domElement);
+        if (array_filter($nodes, is_string(...)) !== []) {
+            return Element::withNodes($domElement->tagName, $nodes, $attributes, $text);
+        }
+
+        return new Element($domElement->tagName, null, $attributes, array_filter($nodes, static fn (Element|string $node): bool => $node instanceof Element), $text);
+    }
+
+    /**
+     * Kind-Elemente und der Text zwischen ihnen, ohne reine Einrückung.
+     *
+     * @return list<Element|string>
+     */
+    private static function nodes(DOMElement $parent): array {
+        $children = iterator_to_array($parent->childNodes, false);
+        $hasText = array_filter($children, static fn (DOMNode $node): bool => $node instanceof DOMText && trim($node->data) !== '') !== [];
+
+        $nodes = [];
+        foreach ($children as $node) {
+            if ($node instanceof DOMElement) {
+                $nodes[] = self::domElementToElement($node);
+            } elseif ($node instanceof DOMText && ($hasText || (self::isInline($node->previousElementSibling ?? $parent) && self::isInline($node->nextElementSibling ?? $parent)))) {
+                $nodes[] = $node->data;
             }
         }
 
-        if (!$hasElementChildren && $domElement->textContent !== '') {
-            $content = $domElement->textContent;
-        }
+        return $nodes;
+    }
 
-        return new Element($tag, $content, $attributes, $children, $domElement->textContent);
+    private static function isInline(DOMElement $element): bool {
+        return !in_array($element->tagName, self::BLOCKS, true);
     }
 
     /**

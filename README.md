@@ -237,6 +237,10 @@ foreach ($document->getTodos() as $todo) {      // VTODO, gleiche Datumsregeln w
 }
 ```
 
+Regeln, die nicht richtig aufzulösen wären (`BYWEEKNO`, `BYYEARDAY`, mehrere Uhrzeiten am Tag, unlesbare Teile), weist
+`getRecurrenceRule()` mit `InvalidArgumentException` ab. `Document::expand()` liefert dann nur DTSTART und die einzeln
+geänderten Termine; wer das anzeigen will, ruft `getRecurrenceRule()` vorher selbst auf.
+
 `Event` und `Todo` erben von `Component` (UID, SUMMARY, DESCRIPTION, DTSTART, STATUS, PRIORITY, CLASS,
 CATEGORIES, RELATED-TO, CREATED, LAST-MODIFIED, SEQUENCE, RRULE, EXDATE, RECURRENCE-ID und die Datumslogik).
 Verschachtelte Komponenten wie VALARM bleiben außen vor. Outlook selbst exportiert kein VTODO
@@ -1008,6 +1012,48 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 - **Verhaltensänderung:** `JsonHelper::maskSensitiveData()` ersetzt ungültiges JSON ganz durch die Maske; ohne eigene
   Feldliste gelten die Schlüssel aus `JsonHelper::SENSITIVE_FIELDS` (auch `access_token`, `api_key`, `authorization`).
 - `StringHelper::truncate()` bleibt immer in der Höchstlänge; `parseToTypedValue()` belässt `+49…` als Text.
+
+**XLSX schreiben**
+
+- **Fehler behoben:** Datumszellen enthalten die Ortszeit des Werts. Bisher zählte `XLSXGenerator` in der
+  PHP-Standardzone: 00:30 Uhr in Berlin wurde bei Vorgabe UTC zum Vortag. XLSX kennt keine Zone; `XLSXDocumentParser`
+  liefert dieselbe Ortszeit in der Standardzone. Uhrzeiten stehen mit voller Genauigkeit in der Zelle, `created` und
+  `modified` in UTC.
+- **Fehler behoben:** Steuerzeichen, ungültiges UTF-8, `NAN` und `INF` machten die Mappe unlesbar. Zeichen, die XML
+  nicht kennt, stehen als `_xHHHH_` und werden beim Lesen aufgelöst, ungültige Bytes als U+FFFD (mit Warnung im
+  Protokoll), Zahlen ohne Wert als `#NUM!`. Leerraum am Rand eines Textes bleibt in Excel erhalten.
+- **Verhaltensänderung:** Blattnamen, mit denen Excel die Mappe als beschädigt meldet (leer, über 31 Zeichen,
+  `[]:*?/\`, Apostroph am Rand, doppelt), lehnt `XLSXGenerator` mit `InvalidArgumentException` ab.
+
+**HTML und XML**
+
+- **Fehler behoben:** Text zwischen Kind-Elementen (`Login bei <b>Ihrer</b> Bank`) geht beim Rendern nicht mehr
+  verloren, ebenso nach `withChild()` und `appendChildren()`. Neu: `Element::getNodes()` und `Element::withNodes()` für
+  HTML und XML, `HTML\Document::getBodyNodes()` und `withBodyNodes()`. `XmlDocumentParser::toArray()` nennt den
+  Gesamttext als `#value`. Kommentare und reine Einrückung werden weiter nicht übernommen.
+- **Verhaltensänderung:** `HTMLDocumentBuilder::rawHtml()` gibt HTML wie dokumentiert unmaskiert aus (bisher maskiert)
+  und bleibt im offenen Container. HTML aus fremder Quelle vorher mit `HTMLSanitizer` bereinigen. Neu: `Element::raw()`.
+- **Verhaltensänderung:** `render()` maskiert den Inhalt von `script` und `style` nicht mehr; `</script` und `</style`
+  darin werden zu `<\/script` und `<\/style`. Tag- und Attributnamen, die aus ihrer Stelle ausbrechen
+  (`x onclick=…`), lösen beim Rendern eine `InvalidArgumentException` aus.
+- **Verhaltensänderung:** `HTMLDocumentParser::extractText()` lässt `script`, `style` und `template` weg und trennt
+  Blöcke durch einen Zeilenumbruch.
+
+**iCalendar**
+
+- **Fehler behoben:** `BYDAY` neben `BYMONTHDAY` wählt aus („Freitag der 13.“), `FREQ=YEARLY` mit `BYDAY` oder
+  `BYMONTHDAY` ohne `BYMONTH` gilt für das ganze Jahr (`20MO`). `BYHOUR`, `BYMINUTE` und `BYSECOND` wirken mit einem Wert.
+- **Verhaltensänderung:** `RecurrenceRule::fromString()` lehnt ab, was es bisher still überging: `BYWEEKNO`,
+  `BYYEARDAY`, mehrere Uhrzeiten am Tag, unbekannte Teile und unlesbare Werte. `Document::expand()` zeigt dann nur
+  DTSTART und die einzeln geänderten Termine und schreibt eine Warnung ins Protokoll.
+- **Verhaltensänderung:** Unmögliche Daten (`20260230`) sind `null` statt des 2. März.
+
+**CSV und E-Mail**
+
+- **Fehler behoben:** `CSVDocumentParser::fromString()` behält leere Randfelder bei Tab-Trennung und entfernt den BOM.
+- Neu: `CSV\Document::setGuardFormulaInjection()` und die Parameter `$guardFormulaInjection` und `$formulaPrefixes` an
+  `CSVGenerator` entschärfen Formeln beim Export (CWE-1236). Vorgabe bleibt aus.
+- **Fehler behoben:** Ein NUL-Byte im `Date`-Kopf ergibt in `EmlMessageParser` kein Datum statt eines `ValueError`.
 
 ### 2.31.0 — Grenzen für XLSX, strenge Datumsprüfung, CSV ohne doppelte Kodierung
 

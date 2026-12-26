@@ -14,7 +14,8 @@ namespace CommonToolkit\Entities\ICalendar;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Throwable;
+use ERRORToolkit\Traits\ErrorLog;
+use InvalidArgumentException;
 
 /**
  * Parsed iCalendar document: its VEVENTs, grouped into series by UID, the
@@ -22,6 +23,8 @@ use Throwable;
  * VCALENDAR itself (such as the iTIP METHOD).
  */
 final class Document {
+    use ErrorLog;
+
     /** Instances computed per series before the window is applied. */
     private const MAX_INSTANCES = 100000;
 
@@ -85,6 +88,10 @@ final class Document {
      * removed, overrides (RECURRENCE-ID) replace their instance; a group
      * without RRULE yields its events as they are.
      *
+     * Of a series whose rule {@see RecurrenceRule} rejects, only the dates the
+     * file itself names remain: DTSTART and the overrides. A warning is logged;
+     * to tell the user, check {@see Component::getRecurrenceRule()} beforehand.
+     *
      * @param list<Event> $group
      * @return list<Occurrence>
      */
@@ -119,8 +126,9 @@ final class Document {
         }
         try {
             $rule = $master->getRecurrenceRule();
-        } catch (Throwable) {
+        } catch (InvalidArgumentException $e) {
             $rule = null;
+            self::logWarning('iCalendar series reduced to the dates in the file. ' . $e->getMessage());
         }
         $masterEnd = $master->getEnd($zone);
         $length = $masterEnd !== null ? $masterEnd->getTimestamp() - $start->getTimestamp() : null;
@@ -129,7 +137,7 @@ final class Document {
             $excluded[$date->getTimestamp()] = true;
         }
 
-        $starts = $rule === null ? [$start] : self::instances($rule, $start, $length ?? 0, $overrides, $from, $until, $zone);
+        $starts = $rule === null ? self::namedStarts($start, $overrides) : self::instances($rule, $start, $length ?? 0, $overrides, $from, $until, $zone);
         foreach ($starts as $instance) {
             if (count($out) >= $max) {
                 break;
@@ -148,6 +156,17 @@ final class Document {
         }
 
         return $out;
+    }
+
+    /**
+     * @param array<int, Event> $overrides
+     * @return list<DateTimeImmutable>
+     */
+    private static function namedStarts(DateTimeImmutable $start, array $overrides): array {
+        $timestamps = array_unique([$start->getTimestamp(), ...array_keys($overrides)]);
+        sort($timestamps);
+
+        return array_map(static fn (int $timestamp): DateTimeImmutable => $start->setTimestamp($timestamp), $timestamps);
     }
 
     /**

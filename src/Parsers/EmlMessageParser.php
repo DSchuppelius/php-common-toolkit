@@ -760,19 +760,20 @@ final class EmlMessageParser {
         }
         $value = self::collapse(preg_replace('/\([^()]*\)/', '', $value) ?? $value);
         $utc = new DateTimeZone('UTC');
-        foreach (self::DATE_FORMATS as $format) {
-            $date = DateTimeImmutable::createFromFormat($format, $value);
-            if ($date !== false) {
-                return $date->setTimezone($utc);
-            }
-        }
-        // Freie Schreibweisen nur mit Jahr und Uhrzeit, nie relative Angaben ("tomorrow").
-        if (preg_match('/\d{4}/', $value) !== 1 || preg_match('/\d{1,2}:\d{2}/', $value) !== 1) {
-            return null;
-        }
         try {
+            foreach (self::DATE_FORMATS as $format) {
+                $date = DateTimeImmutable::createFromFormat($format, $value);
+                if ($date !== false) {
+                    return $date->setTimezone($utc);
+                }
+            }
+            // Freie Schreibweisen nur mit Jahr und Uhrzeit, nie relative Angaben ("tomorrow").
+            if (preg_match('/\d{4}/', $value) !== 1 || preg_match('/\d{1,2}:\d{2}/', $value) !== 1) {
+                return null;
+            }
+
             return (new DateTimeImmutable($value))->setTimezone($utc);
-        } catch (Throwable) {
+        } catch (Throwable) { // auch der ValueError bei einem NUL-Byte
             return null;
         }
     }

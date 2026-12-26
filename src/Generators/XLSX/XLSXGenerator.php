@@ -14,12 +14,20 @@ namespace CommonToolkit\Generators\XLSX;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
 use CommonToolkit\Entities\XLSX\{Cell, Document, Row, Sheet};
+use CommonToolkit\Helper\Data\XmlHelper;
+use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
+use InvalidArgumentException;
 use RuntimeException;
 use ZipArchive;
 
 /**
  * Generator zum Erstellen von XLSX-Dateien aus Document-Objekten.
+ *
+ * XLSX kennt keine Zeitzone: In einer Datumszelle steht die Ortszeit des Werts
+ * in seiner eigenen Zone. Der XLSXDocumentParser gibt sie als dieselbe Ortszeit
+ * in der PHP-Standardzone zurück.
  */
 class XLSXGenerator extends HelperAbstract {
     /** @var array<string> Shared Strings für das Dokument */
@@ -28,12 +36,16 @@ class XLSXGenerator extends HelperAbstract {
     /** @var array<string, int> Index-Map für Shared Strings */
     protected array $sharedStringIndex = [];
 
+    /** Texte mit ungültigem UTF-8, für eine Warnung je Datei. */
+    private int $invalidTexts = 0;
+
     /**
      * Generiert eine XLSX-Datei aus einem Document.
      *
      * @param Document $document Das zu exportierende Dokument
      * @param string   $outputPath Der Ausgabepfad
      * @return bool True bei Erfolg
+     * @throws InvalidArgumentException Bei einem Blattnamen, mit dem Excel die Mappe als beschädigt meldet
      * @throws RuntimeException Bei Fehlern
      */
     public static function toFile(Document $document, string $outputPath): bool {
@@ -45,8 +57,11 @@ class XLSXGenerator extends HelperAbstract {
      * Generiert eine XLSX-Datei.
      */
     protected function generate(Document $document, string $outputPath): bool {
+        self::assertSheetNames($document);
+
         $this->sharedStrings = [];
         $this->sharedStringIndex = [];
+        $this->invalidTexts = 0;
 
         // Shared Strings sammeln
         $this->collectSharedStrings($document);
@@ -91,10 +106,33 @@ class XLSXGenerator extends HelperAbstract {
                     $this->generateSheet($sheet)
                 );
             }
+            self::logWarningIf($this->invalidTexts > 0, "XLSX-Datei $outputPath: {$this->invalidTexts} Texte enthalten ungültiges UTF-8; die betroffenen Bytes stehen als U+FFFD in der Datei.");
 
             return true;
         } finally {
             $zip->close();
+        }
+    }
+
+    /**
+     * Prüft die Regeln, die Excel für Blattnamen setzt. Ein anderer Name wird
+     * abgelehnt statt gekürzt: Nach ihm sucht der Empfänger.
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertSheetNames(Document $document): void {
+        $seen = [];
+        foreach ($document->getSheets() as $sheet) {
+            $name = $sheet->getName();
+            // Excel zählt in UTF-16: Ein Emoji belegt zwei der 31 Stellen.
+            if (preg_match('/^(?!\')[^\[\]:*?\/\\\\\x00-\x1F]+(?<!\')$/Du', $name) !== 1 || strlen(mb_convert_encoding($name, 'UTF-16LE', 'UTF-8')) > 62) {
+                self::logErrorAndThrow(InvalidArgumentException::class, "Ungültiger Blattname '$name': 1 bis 31 Zeichen ohne []:*?/\\ und ohne Apostroph am Rand");
+            }
+            $key = mb_strtolower($name, 'UTF-8');
+            if (isset($seen[$key])) {
+                self::logErrorAndThrow(InvalidArgumentException::class, "Blattname '$name' kommt mehrfach vor (Groß- und Kleinschreibung zählt nicht)");
+            }
+            $seen[$key] = true;
         }
     }
 
@@ -215,7 +253,6 @@ class XLSXGenerator extends HelperAbstract {
      * Generiert docProps/core.xml
      */
     protected function generateCoreProps(Document $document): string {
-        $now = (new \DateTimeImmutable)->format('Y-m-d\TH:i:s\Z');
 
         $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
         $xml .= '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ';
@@ -235,8 +272,8 @@ class XLSXGenerator extends HelperAbstract {
             $xml .= '<dc:description>' . $this->escapeXml($document->getDescription()) . '</dc:description>';
         }
 
-        $created = $document->getCreated()?->format('Y-m-d\TH:i:s\Z') ?? $now;
-        $modified = $document->getModified()?->format('Y-m-d\TH:i:s\Z') ?? $now;
+        $created = gmdate('Y-m-d\TH:i:s\Z', $document->getCreated()?->getTimestamp());
+        $modified = gmdate('Y-m-d\TH:i:s\Z', $document->getModified()?->getTimestamp());
 
         $xml .= '<dcterms:created xsi:type="dcterms:W3CDTF">' . $created . '</dcterms:created>';
         $xml .= '<dcterms:modified xsi:type="dcterms:W3CDTF">' . $modified . '</dcterms:modified>';
@@ -256,7 +293,7 @@ class XLSXGenerator extends HelperAbstract {
 
         foreach ($document->getSheets() as $idx => $sheet) {
             $xml .= '
-        <sheet name="' . $this->escapeXml($sheet->getName()) . '" sheetId="' . ($idx + 1) . '"
+        <sheet name="' . $this->escapeXstring($sheet->getName()) . '" sheetId="' . ($idx + 1) . '"
             r:id="rId' . ($idx + 1) . '" />';
         }
 
@@ -374,7 +411,7 @@ class XLSXGenerator extends HelperAbstract {
 
         foreach ($this->sharedStrings as $str) {
             $xml .= '<si>
-        <t>' . $this->escapeXml($str) . '</t>
+        ' . $this->textElement($str) . '
     </si>';
         }
 
@@ -454,7 +491,7 @@ class XLSXGenerator extends HelperAbstract {
                 return $xml;
             }
             $xml .= ' t="inlineStr"><is>
-    <t>' . $this->escapeXml($value) . '</t>
+    ' . $this->textElement($value) . '
 </is>
 </c>';
             return $xml;
@@ -462,6 +499,13 @@ class XLSXGenerator extends HelperAbstract {
 
         if (is_bool($value)) {
             $xml .= ' t="b"><v>' . ($value ? '1' : '0') . '</v>
+</c>';
+            return $xml;
+        }
+
+        if (is_float($value) && !is_finite($value)) {
+            // Das Zahlenformat von XLSX kennt weder NAN noch INF; Excel selbst zeigt dafür diesen Fehler.
+            $xml .= ' t="e"><v>#NUM!</v>
 </c>';
             return $xml;
         }
@@ -474,7 +518,8 @@ class XLSXGenerator extends HelperAbstract {
 
         if ($value instanceof DateTimeInterface) {
             // Excel-Datum berechnen
-            $excelDate = $this->dateTimeToExcel($value);
+            // Alle 17 Stellen: LibreOffice rundet nicht und zeigte sonst 00:29:59 statt 00:30:00.
+            $excelDate = sprintf('%.17H', $this->dateTimeToExcel($value));
             $xml .= ' s="1"><v>' . $excelDate . '</v>
 </c>';
             return $xml;
@@ -482,7 +527,7 @@ class XLSXGenerator extends HelperAbstract {
 
         // Fallback: als String
         $xml .= ' t="inlineStr"><is>
-    <t>' . $this->escapeXml((string) $value) . '</t>
+    ' . $this->textElement((string) $value) . '
 </is>
 </c>';
         return $xml;
@@ -512,15 +557,14 @@ class XLSXGenerator extends HelperAbstract {
      * entspricht die Tagesdifferenz direkt der Excel-Serial (01.03.1900 = 61).
      * Nur Daten davor liegen vor dem fiktiven Schalttag und brauchen -1
      * (01.01.1900 = 1, 28.02.1900 = 59).
+     *
+     * Tag und Uhrzeit kommen beide aus der Ortszeit des Werts. Die Tage zählen
+     * deshalb zwischen Kalenderdaten in UTC, nicht zwischen Zeitpunkten.
      */
     protected function dateTimeToExcel(DateTimeInterface $date): float {
-        $epoch = new \DateTimeImmutable('1899-12-30');
-        $diff = $epoch->diff($date);
-
-        $days = (int) $diff->format('%a');
-        if ($diff->invert) {
-            $days = -$days;
-        }
+        $epoch = new DateTimeImmutable('1899-12-30', new DateTimeZone('UTC'));
+        $day = $epoch->setDate((int) $date->format('Y'), (int) $date->format('n'), (int) $date->format('j'));
+        $days = (int) $epoch->diff($day)->format('%r%a');
 
         // Vor dem 01.03.1900 (Tagesdifferenz < 61) existiert der fiktive
         // Schalttag noch nicht: Serial = Differenz - 1.
@@ -535,10 +579,33 @@ class XLSXGenerator extends HelperAbstract {
         return $days + $fraction;
     }
 
+    /** `<t>` einer Zelle; ohne die Angabe schneidet Excel Leerraum am Rand ab. */
+    private function textElement(string $value): string {
+        return '<t' . (trim($value) === $value ? '' : ' xml:space="preserve"') . '>' . $this->escapeXstring($value) . '</t>';
+    }
+
     /**
-     * Escaped einen String für XML.
+     * Maskiert einen Text der Mappe (ST_Xstring, ECMA-376 Teil 1): Zeichen, die
+     * XML nicht kennt, stehen als `_xHHHH_`, ein wörtliches `_xHHHH_` beginnt
+     * mit `_x005F_`. Ungültiges UTF-8 wird zu U+FFFD.
+     */
+    protected function escapeXstring(string $value): string {
+        if (!mb_check_encoding($value, 'UTF-8')) {
+            $this->invalidTexts++;
+        }
+
+        return preg_replace_callback(
+            '/_(?=x[0-9A-Fa-f]{4}_)|[\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FFFF}]/u',
+            static fn (array $match): string => sprintf('_x%04X_', mb_ord($match[0], 'UTF-8')),
+            XmlHelper::escape($value),
+        ) ?? '';
+    }
+
+    /**
+     * Maskiert einen String für XML außerhalb der Mappe (Dokumenteigenschaften);
+     * was XML 1.0 nicht kennt, wird zu U+FFFD.
      */
     protected function escapeXml(string $value): string {
-        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
     }
 }

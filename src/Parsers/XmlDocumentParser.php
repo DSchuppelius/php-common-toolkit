@@ -200,6 +200,9 @@ class XmlDocumentParser extends HelperAbstract {
     /**
      * Konvertiert ein Dokument zu einem assoziativen Array.
      *
+     * `#value` ist der Wert eines Elements ohne Kind-Elemente; steht Text zwischen
+     * Kind-Elementen, ist es der Gesamttext samt ihrem („Text fett Rest“).
+     *
      * @param bool $includeAttributes Attribute einbeziehen
      * @param bool $includeNamespaces Namespaces einbeziehen
      * @return array<string, mixed>
@@ -253,6 +256,10 @@ class XmlDocumentParser extends HelperAbstract {
                 $result['#value'] = $value;
             }
             return $result;
+        }
+
+        if ($element instanceof Element && array_filter($element->getNodes(), static fn (XmlElementInterface|string $node): bool => is_string($node) && trim($node) !== '') !== []) {
+            $result['#value'] = trim($element->getTextContent());
         }
 
         // Kind-Elemente gruppieren
