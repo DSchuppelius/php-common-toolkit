@@ -380,7 +380,8 @@ class Document extends TextDocumentAbstract {
     }
 
     /**
-     * Wandelt das CSV-Dokument in ein assoziatives Array um.
+     * Wandelt das CSV-Dokument in ein assoziatives Array um. Spaltennamen und Werte sind der
+     * Inhalt der Zellen ({@see FieldInterface::getDecodedValue()}).
      *
      * @return list<array<string, string>>
      */
@@ -388,10 +389,10 @@ class Document extends TextDocumentAbstract {
         if (!$this->header) {
             return [];
         }
-        $keys = array_map(fn ($f) => $f->getValue(), $this->header->getFields());
+        $keys = array_map(fn ($f) => $f->getDecodedValue(), $this->header->getFields());
         $assoc = [];
         foreach ($this->rows as $row) {
-            $values = array_map(fn ($f) => $f->getValue(), $row->getFields());
+            $values = array_map(fn ($f) => $f->getDecodedValue(), $row->getFields());
             $assoc[] = array_combine($keys, $values);
         }
         return $assoc;
@@ -444,12 +445,12 @@ class Document extends TextDocumentAbstract {
      * Liefert alle Werte einer Spalte anhand des Header-Namens.
      *
      * @param string $columnName Name der Spalte
-     * @return list<string> Array mit allen Werten der Spalte
+     * @return list<string> Array mit allen Werten der Spalte ({@see FieldInterface::getDecodedValue()})
      * @throws RuntimeException Wenn die Spalte nicht gefunden wird
      */
     public function getColumnByName(string $columnName): array {
         $fields = $this->getFieldsByName($columnName);
-        return array_map(fn ($field) => $field?->getValue() ?? '', $fields);
+        return array_map(fn ($field) => $field?->getDecodedValue() ?? '', $fields);
     }
 
     /**
@@ -481,12 +482,12 @@ class Document extends TextDocumentAbstract {
      * Liefert alle Werte einer Spalte anhand des Index.
      *
      * @param int $index Index der Spalte
-     * @return list<string> Array mit allen Werten der Spalte
+     * @return list<string> Array mit allen Werten der Spalte ({@see FieldInterface::getDecodedValue()})
      * @throws RuntimeException Wenn der Index ungültig ist
      */
     public function getColumnByIndex(int $index): array {
         $fields = $this->getFieldsByIndex($index);
-        return array_map(fn ($field) => $field?->getValue() ?? '', $fields);
+        return array_map(fn ($field) => $field?->getDecodedValue() ?? '', $fields);
     }
 
     /**

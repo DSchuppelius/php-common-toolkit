@@ -551,6 +551,8 @@ final class StringHelper extends BaseStringHelper {
         $delimLen = strlen($delimiter);
         $len = strlen($csv);
         $atFieldStart = !$inQuotes;
+        // Zeichen, nach denen ein Feld beginnen kann.
+        $fieldBreaks = "\r\n" . implode('', self::DEFAULT_DELIMITERS) . $delimiter;
 
         for ($i = 0; $i < $len;) {
             if ($inQuotes) {
@@ -564,6 +566,7 @@ final class StringHelper extends BaseStringHelper {
                     continue;
                 }
                 $i++;
+                $i += strcspn($csv, $enclosure, $i);
                 continue;
             }
 
@@ -584,10 +587,11 @@ final class StringHelper extends BaseStringHelper {
                 $i += $encLen;
                 continue;
             }
+            $i++;
             if ($char !== ' ' && $char !== "\t") {
                 $atFieldStart = false;
+                $i += strcspn($csv, $fieldBreaks, $i);
             }
-            $i++;
         }
 
         return $inQuotes;

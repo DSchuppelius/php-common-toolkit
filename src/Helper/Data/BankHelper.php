@@ -22,8 +22,8 @@ use InvalidArgumentException;
 class BankHelper {
     use ErrorLog;
 
-    /** IBAN-Suchmuster: 2 Buchstaben + 2 Ziffern + 12-30 alphanumerische Zeichen (ohne Anker/Delimiter) */
-    public const IBAN_REGEX = '[A-Z]{2}\d{2}[A-Z0-9]{12,30}';
+    /** IBAN-Suchmuster: 2 Buchstaben + 2 Ziffern + 11-30 alphanumerische Zeichen (ohne Anker/Delimiter); die kürzeste hat Norwegen */
+    public const IBAN_REGEX = '[A-Z]{2}\d{2}[A-Z0-9]{11,30}';
 
     /**
      * Wie {@see IBAN_REGEX}, aber tolerant gegenüber Gruppierung durch
@@ -100,7 +100,7 @@ class BankHelper {
         // ISO 13616: Stellen 3-4 sind die Prüfziffern, also Ziffern. Ohne diese Regel
         // galt ein Name, der ohne Leerzeichen die Länge seines "Lands" hat, als IBAN
         // ("MDCM SFRAJMV GEFQCEO OZDBNR": 24 Buchstaben, MD = Moldau).
-        if (preg_match("/^[A-Z]{2}[0-9]{2}[A-Z0-9]{12,31}\$/", $value) !== 1) {
+        if (preg_match('/^' . self::IBAN_REGEX . '$/D', $value) !== 1) {
             return false;
         }
         // Länderlänge prüfen: "DE…1123BIC" (25 Zeichen) ist keine deutsche IBAN
@@ -313,7 +313,7 @@ class BankHelper {
 
         $pattern = $spaceTolerant
             ? '/' . self::IBAN_SPACED_REGEX . '/i'
-            : '/[A-Z]{2}\d{2}[A-Z0-9]{11,30}/i';
+            : '/' . self::IBAN_REGEX . '/i';
 
         $result = [];
         $offset = 0;

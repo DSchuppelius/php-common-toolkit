@@ -103,6 +103,12 @@ class VatNumberHelper {
     /**
      * Validiert eine USt-ID mit optionaler Prüfsummenvalidierung.
      *
+     * Wo der Rechenweg fehlt, prüft auch die strenge Variante nur das Format: eine gültige Nummer
+     * abzulehnen kostet den Kunden das Reverse-Charge-Verfahren. Das gilt für Bulgarien, Zypern,
+     * Tschechien, Estland, Griechenland, Kroatien, Irland, Litauen, Lettland, Malta, Schweden, die
+     * Slowakei, Nordirland, die Schweiz, Großbritannien, Norwegen und französische Nummern mit einem
+     * Buchstaben im Schlüssel. Ob eine Nummer vergeben ist, weiß nur die Abfrage bei VIES.
+     *
      * @param string|null $vatId Die zu validierende USt-ID.
      * @param bool $strict Bei true wird auch die Prüfsumme validiert (falls verfügbar).
      * @return bool True, wenn die USt-ID gültig ist.
@@ -483,7 +489,8 @@ class VatNumberHelper {
     }
 
     /**
-     * Validiert niederländische USt-ID.
+     * Validiert niederländische USt-ID. Seit 2020 gelten zwei Rechenwege: Modulo 11 und, für die
+     * btw-id der Einzelunternehmen, Modulo 97 (BMF Österreich, UID-Konstruktionsregeln, Stand 11/2020).
      *
      * @param string $vatId Die normalisierte USt-ID.
      * @return bool True wenn gültig.
@@ -495,8 +502,8 @@ class VatNumberHelper {
             return false;
         }
 
-        // Format: 9 Ziffern + B + 2 Ziffern
-        if ($number[9] !== 'B') {
+        // Format: 9 Ziffern + B + 2 Ziffern, die nie 00 sind
+        if ($number[9] !== 'B' || str_ends_with($number, '00')) {
             return false;
         }
 
@@ -508,12 +515,13 @@ class VatNumberHelper {
             $sum += (int) $number[$i] * $weights[$i];
         }
 
-        $checkDigit = $sum % 11;
-        if ($checkDigit > 9) {
-            return false;
+        // Ein Rest von 10 passt zu keiner Ziffer
+        if ((int) $number[8] === $sum % 11) {
+            return true;
         }
 
-        return (int) $number[8] === $checkDigit;
+        // Modulo 97 über die ganze Nummer samt Länderkennung
+        return CheckDigitHelper::isValidMod97($vatId);
     }
 
     /**
@@ -573,14 +581,16 @@ class VatNumberHelper {
             return (int) $key === $computed;
         }
 
-        // Alphanumerischer Key: der numerische MOD-97-Algorithmus ist hier
-        // nicht anwendbar. Im strengen Modus darf eine ungeprüfte Nummer NICHT
-        // als gültig gemeldet werden (vorher wurde fälschlich true geliefert).
-        return self::logWarningAndReturn(false, "FR-USt-ID mit alphanumerischem Key kann nicht per Prüfsumme verifiziert werden: {$vatId}");
+        // Für Schlüssel mit Buchstaben gibt Frankreich keinen Rechenweg frei (BMF Österreich,
+        // UID-Konstruktionsregeln, Stand 11/2020); das Format steht schon fest.
+        return true;
     }
 
     /**
-     * Validiert spanische USt-ID (NIF/CIF).
+     * Validiert spanische USt-ID (NIF). Aufbau nach Orden EHA/451/2008, Prüfzeichen nach der
+     * Beschreibung der Agencia Tributaria vom Mai 2008: Körperschaften des öffentlichen Rechts (P, Q, S),
+     * Religionsgemeinschaften (R) und ausländische Rechtsträger (N, W) tragen einen Buchstaben, die
+     * natürlichen Personen alle denselben Rechenweg (Modulo 23).
      *
      * @param string $vatId Die normalisierte USt-ID.
      * @return bool True wenn gültig.
@@ -612,7 +622,7 @@ class VatNumberHelper {
             }
 
             $control = (10 - (($sumOdd + $sumEven) % 10)) % 10;
-            $controlLetter = chr(64 + $control + 1);
+            $controlLetter = 'JABCDEFGHI'[$control];
 
             if (preg_match('/[PQRSW]/', $firstChar)) {
                 return $lastChar === $controlLetter;
@@ -623,7 +633,13 @@ class VatNumberHelper {
             }
         }
 
-        // Natürliche Personen (NIF) - vereinfachte Prüfung
+        // Natürliche Personen: DNI (acht Ziffern), NIE (X, Y, Z stehen für 0, 1, 2) oder K, L, M davor
+        if (preg_match('/^[0-9XYZKLM]$/', $firstChar) === 1) {
+            $base = (int) (strtr($firstChar, ['X' => '0', 'Y' => '1', 'Z' => '2', 'K' => '', 'L' => '', 'M' => '']) . substr($number, 1, 7));
+
+            return $lastChar === 'TRWAGMYFPDXBNJZSQVHLCKE'[$base % 23];
+        }
+
         return true;
     }
 

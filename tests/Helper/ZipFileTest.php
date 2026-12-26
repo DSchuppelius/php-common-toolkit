@@ -16,6 +16,7 @@ use CommonToolkit\Helper\FileSystem\FileTypes\ZipFile;
 use ERRORToolkit\Exceptions\FileSystem\{FileNotFoundException, FolderNotFoundException};
 use Exception;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Contracts\BaseTestCase;
 use ZipArchive;
 
@@ -649,6 +650,44 @@ class ZipFileTest extends BaseTestCase {
 
         // Ein tiefer Ordner je Datei bleibt erlaubt.
         $this->assertCount(12, $this->extractRaw(['a/b/c/d/e/1.txt' => '1', 'f/g/h/i/j/2.txt' => '2'], 2));
+    }
+
+    /** Auch wer nur Bytes oder das Verhältnis begrenzt, will kein volles Dateisystem. */
+    #[TestWith([10, null])]
+    #[TestWith([null, 10.0])]
+    public function test_extract_limits_directories_without_max_entries(?int $maxBytes, ?float $maxRatio): void {
+        $entries = ['a.txt' => 'A'];
+        foreach (range(1, 400) as $number) {
+            $entries["ordner$number/a/b/"] = '';
+        }
+        $archive = $this->createTempFile('ordner_ohne.zip', $this->buildRawZipBinary($entries));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel_ordner_ohne';
+
+        try {
+            ZipFile::extract($archive, $target, false, null, $maxBytes, $maxRatio);
+            $this->fail('DocumentLimitExceededException erwartet.');
+        } catch (DocumentLimitExceededException $e) {
+            $this->assertSame(DocumentLimitExceededException::KIND_ENTRIES, $e->getKind());
+            $this->assertSame(1000, $e->getLimit());
+        }
+        $this->assertCount(1001, $this->tree($target));
+
+        // Ohne jedes Limit bleibt das Entpacken unbegrenzt.
+        $this->assertCount(1201, $this->extractRaw($entries));
+    }
+
+    /** Viele Dateien dürfen viele Ordner haben. */
+    public function test_extract_directory_limit_grows_with_the_files(): void {
+        $entries = [];
+        foreach (range(1, 400) as $number) {
+            $entries["ordner$number/a/b/$number.txt"] = '1';
+        }
+        $archive = $this->createTempFile('ordner_viele.zip', $this->buildRawZipBinary($entries));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel_ordner_viele';
+
+        ZipFile::extract($archive, $target, false, null, 1000);
+
+        $this->assertCount(1600, $this->tree($target));
     }
 
     public function test_extract_checks_the_limit_before_creating_directories(): void {

@@ -12,6 +12,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\CountryCode;
 use CommonToolkit\Helper\Data\BankHelper;
+use CommonToolkit\ValueObjects\Iban;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
@@ -60,6 +61,19 @@ class BankHelperTest extends BaseTestCase {
         $this->assertFalse(BankHelper::validateIBAN("MDCMSFRAJMVGEFQCEOOZDBNR"));
         $this->assertFalse(BankHelper::isIBAN("DEXY500105175407324931"));
         $this->assertTrue(BankHelper::isIBAN("GB29 NWBK 6016 1331 9268 19"));
+    }
+
+    public function test_shortest_iban_of_the_registry_is_recognised(): void {
+        $iban = 'NO9386011117947';
+        $this->assertTrue(BankHelper::isIBAN($iban));
+        $this->assertTrue(BankHelper::validateIBAN('NO93 8601 1117 947', true));
+        $this->assertSame($iban, Iban::tryFrom($iban)?->getValue());
+        $this->assertSame('86011117947', (BankHelper::splitIBANComponents($iban) ?: [])['bban'] ?? null);
+        $this->assertSame([$iban], BankHelper::extractIBANs('Konto NO93 8601 1117 947 bitte', true, true));
+        $this->assertSame(1, preg_match('/^' . BankHelper::IBAN_REGEX . '$/', $iban));
+
+        $this->assertFalse(BankHelper::isIBAN('NO938601111794'));
+        $this->assertFalse(BankHelper::isIBAN('DE8937040044053'));
     }
 
     public function test_check_iban_valid(): void {

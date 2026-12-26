@@ -32,8 +32,11 @@ use ZipArchive;
  * Datei, Mailanhang); welche Datei es war, weiß der Aufrufer.
  */
 class ZipFile extends HelperAbstract {
-    /** So viele Verzeichnisse je erlaubtem Datei-Eintrag legt {@see extract()} mit `maxEntries` höchstens an. */
+    /** So viele Verzeichnisse je Datei-Eintrag legt {@see extract()} höchstens an, sobald ein Limit gesetzt ist. */
     public const DIRECTORIES_PER_ENTRY = 10;
+
+    /** Ohne `maxEntries` zählen die Dateien im Archiv, mindestens aber so viele. */
+    private const MIN_FILES_FOR_DIRECTORIES = 100;
 
     /** @var array<string> Gültige MIME-Types für ZIP-Dateien */
     private const ZIP_MIME_TYPES = [
@@ -195,7 +198,9 @@ class ZipFile extends HelperAbstract {
      * @param int|null $maxEntries Maximale Anzahl Datei-Einträge (null = unbegrenzt); höchstens
      *        {@see DIRECTORIES_PER_ENTRY} mal so viele Verzeichnisse legt der Aufruf an.
      * @param int|null $maxBytes Maximale entpackte Gesamtbytes (null = unbegrenzt).
-     * @param float|null $maxRatio Maximales Verhältnis entpackt/komprimiert (null = unbegrenzt).
+     * @param float|null $maxRatio Maximales Verhältnis entpackt/komprimiert (null = unbegrenzt). Ist nur
+     *        `$maxBytes` oder `$maxRatio` gesetzt, richtet sich die Zahl der Verzeichnisse nach den Dateien
+     *        im Archiv (das {@see DIRECTORIES_PER_ENTRY}-fache, mindestens 1000).
      * @param (callable(string): bool)|null $skipEntry Liefert true für Einträge, die nicht entpackt werden
      *        sollen (z. B. ausführbare Endungen in hochgeladenen Paketen). Gefragt wird nach dem Pfad, der
      *        im Zielordner entstünde, nicht nach der Schreibweise im Archiv (`x/../a.php`). Übersprungene
@@ -253,6 +258,11 @@ class ZipFile extends HelperAbstract {
         $totalBytes = 0;
         $fileCount = 0;
         $directoryCount = 0;
+        $maxDirectories = match (true) {
+            $maxEntries !== null => $maxEntries * self::DIRECTORIES_PER_ENTRY,
+            $maxBytes !== null || $maxRatio !== null => max(self::MIN_FILES_FOR_DIRECTORIES, self::countFileEntries($zip)) * self::DIRECTORIES_PER_ENTRY,
+            default => null,
+        };
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $entryName = $zip->getNameIndex($i);
@@ -284,8 +294,7 @@ class ZipFile extends HelperAbstract {
                 static fn (string $segment): string => File::isWindowsReservedName($segment) ? "_$segment" : $segment,
                 explode(DIRECTORY_SEPARATOR, substr($targetPathReal, strlen($destinationReal)))
             );
-            // Ein Verzeichnis endet auf einen Trenner, auch auf `\`, `/.` und `/..`.
-            $isDirectory = preg_match('~[/\\\\]\.{0,2}$~D', $entryName) === 1;
+            $isDirectory = self::isDirectoryEntry($entryName);
 
             // Vom Aufrufer ausgeschlossene Einträge: weder schreiben noch zählen.
             // Die Zip-Slip-Prüfung davor gilt trotzdem — ein Ausbruchspfad bleibt
@@ -310,9 +319,9 @@ class ZipFile extends HelperAbstract {
                     continue;
                 }
                 $directoryCount++;
-                if ($maxEntries !== null && $directoryCount > $maxEntries * self::DIRECTORIES_PER_ENTRY) {
+                if ($maxDirectories !== null && $directoryCount > $maxDirectories) {
                     $zip->close();
-                    self::throwLimitExceeded(DocumentLimitExceededException::KIND_ENTRIES, $maxEntries, "ZIP-Archiv legt zu viele Verzeichnisse für ein Entry-Limit von $maxEntries Datei-Einträgen an.", $directoryCount, basename($file));
+                    self::throwLimitExceeded(DocumentLimitExceededException::KIND_ENTRIES, $maxEntries ?? $maxDirectories, "ZIP-Archiv legt zu viele Verzeichnisse an (höchstens $maxDirectories).", $directoryCount, basename($file));
                 }
                 if (!@mkdir($targetDir, 0755) && !is_dir($targetDir)) {
                     $zip->close();
@@ -371,6 +380,23 @@ class ZipFile extends HelperAbstract {
         if ($deleteSourceFile) {
             File::delete($file);
         }
+    }
+
+    /** Ein Verzeichnis endet auf einen Trenner, auch auf `\`, `/.` und `/..`. */
+    private static function isDirectoryEntry(string $entryName): bool {
+        return preg_match('~[/\\\\]\.{0,2}$~D', $entryName) === 1;
+    }
+
+    private static function countFileEntries(ZipArchive $zip): int {
+        $count = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = $zip->getNameIndex($i);
+            if ($entryName !== false && !self::isDirectoryEntry($entryName)) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /**

@@ -21,6 +21,24 @@ use InvalidArgumentException;
  * Unterstützt IPv4 und IPv6 Adressen sowie CIDR-Notation.
  */
 class IPHelper extends HelperAbstract {
+    /** NAT64 (RFC 6052): Die letzten 32 Bit sind eine IPv4-Adresse. */
+    private const NAT64_RANGE = '64:ff9b::/96';
+
+    /** Nur aus diesem Bereich vergibt die IANA öffentliche IPv6-Adressen (RFC 4291). */
+    private const GLOBAL_UNICAST_RANGE = '2000::/3';
+
+    /**
+     * Bereiche, die FILTER_FLAG_GLOBAL_RANGE je nach PHP-Version durchlässt.
+     *
+     * @var list<string>
+     */
+    private const NON_GLOBAL_RANGES = [
+        '224.0.0.0/4',     // Multicast
+        '192.88.99.0/24',  // 6to4-Relay, abgeschafft (RFC 7526)
+        '2002::/16',       // 6to4, trägt eine beliebige IPv4-Adresse
+        '3fff::/20',       // Dokumentation (RFC 9637)
+    ];
+
     /**
      * Prüft, ob der Wert eine gültige IPv4-Adresse ist.
      *
@@ -183,21 +201,41 @@ class IPHelper extends HelperAbstract {
     /**
      * Prüft, ob die IP-Adresse weltweit erreichbar ist. Strenger als
      * {@see isPublicIP()}: Auch Adressen aus Provider-Netzen (100.64.0.0/10),
-     * Dokumentations- und Übergangsbereiche fallen heraus. Für den Schutz vor
-     * Abrufen interner Adressen (SSRF) ist das die richtige Prüfung.
+     * Multicast-, Dokumentations- und Übergangsbereiche fallen heraus. Für den
+     * Schutz vor Abrufen interner Adressen (SSRF) ist das die richtige Prüfung.
      *
      * @param string|null $value Die zu prüfende IP-Adresse.
      * @return bool True, wenn die Adresse weltweit erreichbar ist.
      */
     public static function isGlobalIP(?string $value): bool {
-        return self::isPublicIP($value) && filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false;
+        if ($value === null) {
+            return false;
+        }
+
+        // NAT64 übersetzt auf die eingebettete IPv4-Adresse, also zählt sie.
+        if (self::isInRange($value, self::NAT64_RANGE)) {
+            $embedded = inet_ntop(substr((string) inet_pton($value), 12));
+            return $embedded !== false && self::isGlobalIP($embedded);
+        }
+
+        if (!self::isPublicIP($value) || filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) === false) {
+            return false;
+        }
+
+        foreach (self::NON_GLOBAL_RANGES as $range) {
+            if (self::isInRange($value, $range)) {
+                return false;
+            }
+        }
+
+        return self::isIPv4($value) || self::isInRange($value, self::GLOBAL_UNICAST_RANGE);
     }
 
     /**
      * Prüft, ob eine IP-Adresse in einem CIDR-Bereich liegt.
      *
      * @param string $ip Die zu prüfende IP-Adresse.
-     * @param string $cidr Der CIDR-Bereich (z.B. "192.168.1.0/24").
+     * @param string $cidr Der CIDR-Bereich (z.B. "192.168.1.0/24"); mit ungültigem Präfix trifft er keine Adresse.
      * @return bool True, wenn die IP im Bereich liegt.
      */
     public static function isInRange(string $ip, string $cidr): bool {
@@ -210,11 +248,13 @@ class IPHelper extends HelperAbstract {
         }
 
         [$range, $prefix] = explode('/', $cidr, 2);
-        $prefix = (int) $prefix;
 
-        if (!self::isValidIP($range)) {
+        // Ein Tippfehler im Präfix darf nicht als /0 jede Adresse treffen.
+        if (!ctype_digit($prefix) || !self::isValidIP($range)) {
             return false;
         }
+
+        $prefix = (int) $prefix;
 
         // IPv4 und IPv6 müssen übereinstimmen
         $ipIsV6 = self::isIPv6($ip);
@@ -510,6 +550,11 @@ class IPHelper extends HelperAbstract {
         }
 
         [$ip, $prefix] = explode('/', $cidr, 2);
+
+        if (!ctype_digit($prefix)) {
+            self::logErrorAndThrow(InvalidArgumentException::class, "Ungültige Präfix-Länge im CIDR: $cidr");
+        }
+
         $prefix = (int) $prefix;
 
         if (self::isIPv4($ip)) {

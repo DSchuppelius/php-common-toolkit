@@ -619,76 +619,129 @@ class WebLinkHelper {
     /**
      * Prüft, ob eine URL erreichbar ist (HTTP HEAD Request).
      *
+     * Interne Ziele werden nicht angefragt (siehe {@see checkedAddresses()}),
+     * Weiterleitungen nicht verfolgt.
+     *
      * @param string $url Die zu prüfende URL.
-     * @param int $timeout Timeout in Sekunden.
+     * @param int $timeout Timeout in Sekunden, für alle Adressen des Hosts zusammen.
      * @return bool True, wenn die URL erreichbar ist.
      */
-    /**
-     * SSRF-Schutz: Prüft, ob das Ziel einer URL auf eine private, loopback-,
-     * link-local- oder reservierte IP zeigt (z. B. 127.0.0.1, 10.0.0.0/8,
-     * 169.254.169.254, ::1). Nicht auflösbare oder nicht eindeutig öffentliche
-     * Ziele werden als blockiert behandelt (fail-safe). Bei mehreren
-     * aufgelösten IPs blockiert bereits eine nicht-öffentliche (DNS-Rebinding).
-     */
-    private static function isBlockedRequestTarget(?string $url): bool {
-        $host = self::getHost($url);
-        if ($host === null || $host === '') {
-            return true;
+    public static function isReachable(string $url, int $timeout = 5): bool {
+        if (!self::isHttpUrl($url)) {
+            return false;
         }
 
-        $host = trim($host, '[]'); // IPv6-Literale entklammern
-
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return !IPHelper::isPublicIP($host);
+        $addresses = self::checkedAddresses($url);
+        if ($addresses === []) {
+            return self::logWarningAndReturn(false, "isReachable: Ziel blockiert (SSRF-Schutz): {$url}");
         }
 
-        $ips = gethostbynamel($host);
-        if ($ips === false || $ips === []) {
-            return true; // nicht auflösbar -> blockieren
-        }
-
-        foreach ($ips as $ip) {
-            if (!IPHelper::isPublicIP($ip)) {
-                return true;
+        $deadline = microtime(true) + $timeout;
+        foreach ($addresses as $ip) {
+            $status = static::requestStatus($url, $ip, max(0.0, $deadline - microtime(true)));
+            if ($status !== null) {
+                return $status >= 200 && $status < 400;
             }
         }
 
         return false;
     }
 
-    public static function isReachable(string $url, int $timeout = 5): bool {
-        if (!self::isHttpUrl($url)) {
-            return false;
+    /**
+     * SSRF-Schutz: Adressen (A und AAAA), auf die der Host einer URL zeigt. Leer,
+     * wenn er sich nicht auflösen lässt oder auch nur eine Adresse nicht weltweit
+     * erreichbar ist (z. B. 127.0.0.1, 10.0.0.0/8, 169.254.169.254, ::1).
+     *
+     * Verbunden wird zu diesen Adressen, nicht zum Namen: Eine zweite Auflösung
+     * könnte ein anderes, internes Ziel liefern (DNS-Rebinding).
+     *
+     * @return list<string>
+     */
+    private static function checkedAddresses(?string $url): array {
+        $host = trim((string) self::getHost($url), '[]'); // IPv6-Literale entklammern
+        if ($host === '') {
+            return [];
         }
 
-        // SSRF-Schutz: keine Anfragen an private/loopback/link-local/reservierte
-        // Ziele (z. B. 127.0.0.1, 169.254.169.254). Redirects werden nicht
-        // gefolgt, damit ein öffentliches Ziel nicht auf ein internes umleiten
-        // und die Prüfung umgehen kann.
-        if (self::isBlockedRequestTarget($url)) {
-            return self::logWarningAndReturn(false, "isReachable: Ziel blockiert (SSRF-Schutz): {$url}");
+        $addresses = IPHelper::isValidIP($host) ? [$host] : static::resolveHost($host);
+        foreach ($addresses as $ip) {
+            if (!IPHelper::isGlobalIP($ip)) {
+                return [];
+            }
         }
 
-        $headers = @get_headers($url, context: stream_context_create([
+        return $addresses;
+    }
+
+    /**
+     * Löst einen Namen in seine IPv4- und IPv6-Adressen auf.
+     *
+     * @return list<string>
+     */
+    protected static function resolveHost(string $host): array {
+        $addresses = @gethostbynamel($host) ?: [];
+        foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $record) {
+            if (is_string($record['ipv6'] ?? null)) {
+                $addresses[] = $record['ipv6'];
+            }
+        }
+
+        return $addresses;
+    }
+
+    /**
+     * Fragt eine URL per HEAD an der genannten Adresse ab. Host-Header und
+     * Zertifikatsprüfung behalten den Namen aus der URL.
+     *
+     * @return int|null Der HTTP-Status oder null ohne Antwort.
+     */
+    protected static function requestStatus(string $url, string $ip, float $timeout): ?int {
+        $parts = parse_url($url);
+        if ($parts === false || !isset($parts['scheme'], $parts['host'])) {
+            return null;
+        }
+
+        $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+        $userInfo = isset($parts['user']) ? $parts['user'] . (isset($parts['pass']) ? ':' . $parts['pass'] : '') . '@' : '';
+        $query = isset($parts['query']) ? '?' . $parts['query'] : '';
+        $target = $parts['scheme'] . '://' . $userInfo . self::bracketed($ip) . $port . ($parts['path'] ?? '/') . $query;
+
+        $headers = @get_headers($target, context: stream_context_create([
             'http' => [
                 'method' => 'HEAD',
+                'header' => 'Host: ' . $parts['host'] . $port,
                 'timeout' => $timeout,
                 'follow_location' => 0,
                 'max_redirects' => 0,
             ],
+            'ssl' => [
+                'peer_name' => trim($parts['host'], '[]'),
+            ],
         ]));
 
-        if ($headers === false || !isset($headers[0])) {
-            return false;
+        if ($headers === false || preg_match('/HTTP\/\d+\.?\d*\s+(\d{3})/', $headers[0] ?? '', $matches) !== 1) {
+            return null;
         }
 
-        // HTTP Status-Code extrahieren
-        if (preg_match('/HTTP\/\d+\.?\d*\s+(\d{3})/', $headers[0], $matches)) {
-            $statusCode = (int) $matches[1];
-            return $statusCode >= 200 && $statusCode < 400;
+        return (int) $matches[1];
+    }
+
+    /**
+     * Prüft, ob an der Adresse ein Dienst Verbindungen annimmt.
+     */
+    protected static function canConnect(string $ip, int $port, float $timeout): bool {
+        $socket = @fsockopen(self::bracketed($ip), $port, $errno, $errstr, $timeout);
+        if ($socket === false) {
+            return self::logDebugAndReturn(false, "Socket-Verbindung zu $ip:$port fehlgeschlagen: $errstr ($errno)");
         }
 
-        return false;
+        fclose($socket);
+        return true;
+    }
+
+    /** In URL und Socket-Ziel steht eine IPv6-Adresse in eckigen Klammern. */
+    private static function bracketed(string $ip): string {
+        return IPHelper::isIPv6($ip) ? "[$ip]" : $ip;
     }
 
     /**
@@ -696,10 +749,10 @@ class WebLinkHelper {
      *
      * Verwendet DNS-Lookup und optional einen Socket-Verbindungstest.
      * Im Gegensatz zu isReachable() wird nur geprüft, ob der Server erreichbar ist,
-     * nicht ob die spezifische URL antwortet.
+     * nicht ob die spezifische URL antwortet. Interne Ziele gelten als nicht online.
      *
      * @param string|null $url Die zu prüfende URL.
-     * @param int $timeout Timeout in Sekunden für den Socket-Test.
+     * @param int $timeout Timeout in Sekunden für den Socket-Test, für alle Adressen des Hosts zusammen.
      * @param bool $checkSocket Bei true wird zusätzlich ein Socket-Verbindungstest durchgeführt.
      * @return bool True, wenn der Host online ist.
      */
@@ -709,14 +762,9 @@ class WebLinkHelper {
             return false;
         }
 
-        // SSRF-Schutz: private/loopback/link-local/reservierte Ziele blockieren.
-        if (self::isBlockedRequestTarget($url)) {
+        $addresses = self::checkedAddresses($url);
+        if ($addresses === []) {
             return self::logWarningAndReturn(false, "isOnline: Ziel blockiert (SSRF-Schutz): {$host}");
-        }
-
-        // DNS-Lookup prüfen
-        if (!self::hasValidDns($host)) {
-            return false;
         }
 
         if (!$checkSocket) {
@@ -736,13 +784,14 @@ class WebLinkHelper {
             };
         }
 
-        $socket = @fsockopen($host, $port, $errno, $errstr, $timeout);
-        if ($socket === false) {
-            return self::logDebugAndReturn(false, "Socket-Verbindung zu $host:$port fehlgeschlagen: $errstr ($errno)");
+        $deadline = microtime(true) + $timeout;
+        foreach ($addresses as $ip) {
+            if (static::canConnect($ip, $port, max(0.0, $deadline - microtime(true)))) {
+                return true;
+            }
         }
 
-        fclose($socket);
-        return true;
+        return false;
     }
 
     /**

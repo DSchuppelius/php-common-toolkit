@@ -331,6 +331,85 @@ class WebLinkHelperTest extends BaseTestCase {
         $this->assertFalse(WebLinkHelper::isOnline('https://this-domain-does-not-exist-12345.com', 3, false));
     }
 
+    /** @return array<string, array{string, list<string>}> */
+    public static function blockedTargets(): array {
+        return [
+            'Loopback' => ['http://127.0.0.1/', []],
+            'Provider-Netz' => ['http://100.64.0.1/', []],
+            'NAT64 auf Metadatendienst' => ['http://[64:ff9b::a9fe:a9fe]/', []],
+            'Loopback IPv6' => ['http://[::1]:8080/', []],
+            'Name auf privates Netz' => ['http://intern.example/', ['10.0.0.1']],
+            'AAAA auf internes Netz' => ['http://gemischt.example/', ['93.184.216.34', 'fd00::1']],
+            'A auf internes Netz' => ['http://gemischt.example/', ['192.168.0.1', '2606:4700:4700::1111']],
+            'nur AAAA, link-local' => ['http://sechs.example/', ['fe80::1']],
+            'nicht auflösbar' => ['http://fehlt.example/', []],
+        ];
+    }
+
+    /** @param list<string> $addresses */
+    #[DataProvider('blockedTargets')]
+    public function test_targets_that_are_not_global_are_not_contacted(string $url, array $addresses): void {
+        WebLinkHelperProbe::reset($addresses);
+
+        $this->assertFalse(WebLinkHelperProbe::isReachable($url));
+        $this->assertFalse(WebLinkHelperProbe::isOnline($url));
+        $this->assertFalse(WebLinkHelperProbe::isOnline($url, 3, false));
+        $this->assertSame([], WebLinkHelperProbe::$contacted);
+    }
+
+    public function test_requests_go_to_the_checked_address(): void {
+        WebLinkHelperProbe::reset(['93.184.216.34', '2606:4700:4700::1111']);
+
+        $this->assertTrue(WebLinkHelperProbe::isReachable('https://www.example.org/pfad'));
+        $this->assertTrue(WebLinkHelperProbe::isOnline('https://www.example.org/pfad'));
+        $this->assertTrue(WebLinkHelperProbe::isOnline('http://www.example.org:8080/'));
+        $this->assertSame(['93.184.216.34', '93.184.216.34:443', '93.184.216.34:8080'], WebLinkHelperProbe::$contacted);
+        $this->assertSame(3, WebLinkHelperProbe::$lookups, 'nach der Prüfung wird der Name nicht noch einmal aufgelöst');
+    }
+
+    public function test_the_next_address_is_tried_when_one_does_not_answer(): void {
+        WebLinkHelperProbe::reset(['93.184.216.34', '2606:4700:4700::1111'], ['93.184.216.34']);
+
+        $this->assertTrue(WebLinkHelperProbe::isReachable('http://www.example.org/'));
+        $this->assertTrue(WebLinkHelperProbe::isOnline('http://www.example.org/'));
+        $this->assertSame(['93.184.216.34', '2606:4700:4700::1111', '93.184.216.34:80', '2606:4700:4700::1111:80'], WebLinkHelperProbe::$contacted);
+    }
+
+    public function test_an_address_in_the_url_needs_no_lookup(): void {
+        WebLinkHelperProbe::reset([]);
+
+        $this->assertTrue(WebLinkHelperProbe::isReachable('http://[2606:4700:4700::1111]/'));
+        $this->assertTrue(WebLinkHelperProbe::isOnline('http://93.184.216.34/'));
+        $this->assertSame(['2606:4700:4700::1111', '93.184.216.34:80'], WebLinkHelperProbe::$contacted);
+        $this->assertSame(0, WebLinkHelperProbe::$lookups);
+    }
+
+    /** Der Server sieht den Namen aus der URL, obwohl die Verbindung zur Adresse geht. */
+    public function test_the_request_keeps_the_name_of_the_url(): void {
+        $script = <<<'PHP'
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            echo stream_socket_get_name($server, false), "\n";
+            $client = stream_socket_accept($server, 10);
+            while (($line = fgets($client)) !== false && rtrim($line) !== '') {
+                echo $line;
+            }
+            fwrite($client, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n");
+            PHP;
+        $process = proc_open([PHP_BINARY, '-n', '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $this->assertIsResource($process);
+
+        $port = (int) substr((string) strrchr((string) fgets($pipes[1]), ':'), 1);
+        $status = WebLinkHelperProbe::askServer("http://nutzer:geheim@www.example.org:$port/pfad?x=1#anker", '127.0.0.1');
+        $request = (string) stream_get_contents($pipes[1]);
+        array_map(fclose(...), $pipes);
+        proc_close($process);
+
+        $this->assertSame(302, $status);
+        $this->assertStringContainsString("HEAD /pfad?x=1 HTTP/1.1\r\n", $request);
+        $this->assertStringContainsString("Host: www.example.org:$port\r\n", $request);
+        $this->assertStringContainsString('Authorization: Basic ' . base64_encode('nutzer:geheim'), $request);
+    }
+
     public function test_has_valid_dns(): void {
         // Bekannte Domains
         $this->assertTrue(WebLinkHelper::hasValidDns('google.com'));
@@ -373,5 +452,52 @@ class WebLinkHelperTest extends BaseTestCase {
         $this->assertSame('https://[2001:db8::abcd]:8443', \CommonToolkit\Helper\Data\WebLinkHelper::origin('https://[2001:DB8::ABCD]:8443/x'));
         $this->assertSame('http://[::ffff:192.0.2.1]', \CommonToolkit\Helper\Data\WebLinkHelper::origin('http://[::FFFF:192.0.2.1]'));
         $this->assertNull(\CommonToolkit\Helper\Data\WebLinkHelper::origin('https://Exämple.org/'));
+    }
+}
+
+/** Löst jeden Namen in eine feste Liste auf und hält fest, wohin verbunden würde. */
+class WebLinkHelperProbe extends WebLinkHelper {
+    /** @var list<string> */
+    public static array $contacted = [];
+
+    public static int $lookups = 0;
+
+    /** @var list<string> */
+    private static array $addresses = [];
+
+    /** @var list<string> */
+    private static array $silent = [];
+
+    /**
+     * @param list<string> $addresses
+     * @param list<string> $silent Adressen, die nicht antworten.
+     */
+    public static function reset(array $addresses, array $silent = []): void {
+        self::$addresses = $addresses;
+        self::$silent = $silent;
+        self::$contacted = [];
+        self::$lookups = 0;
+    }
+
+    public static function askServer(string $url, string $ip): ?int {
+        return parent::requestStatus($url, $ip, 5.0);
+    }
+
+    protected static function resolveHost(string $host): array {
+        self::$lookups++;
+
+        return self::$addresses;
+    }
+
+    protected static function requestStatus(string $url, string $ip, float $timeout): ?int {
+        self::$contacted[] = $ip;
+
+        return in_array($ip, self::$silent, true) ? null : 200;
+    }
+
+    protected static function canConnect(string $ip, int $port, float $timeout): bool {
+        self::$contacted[] = "$ip:$port";
+
+        return !in_array($ip, self::$silent, true);
     }
 }

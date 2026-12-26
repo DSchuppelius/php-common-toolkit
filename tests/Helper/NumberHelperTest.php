@@ -14,7 +14,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\{CountryCode, CurrencyCode, MetricPrefix};
 use CommonToolkit\Enums\Units\TemperatureUnit;
-use CommonToolkit\Helper\Data\NumberHelper;
+use CommonToolkit\Helper\Data\{CurrencyHelper, NumberHelper};
 use CommonToolkit\ValueObjects\{Decimal, Money};
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -487,6 +487,34 @@ final class NumberHelperTest extends TestCase {
 
         foreach (['', '   ', 'abc', '12abc', null, true, [], NAN, INF] as $missing) {
             $this->assertNull(NumberHelper::toIntOrNull($missing), var_export($missing, true));
+        }
+    }
+
+    public function test_repeated_separator_with_groups_of_three_is_a_thousands_separator(): void {
+        foreach ([null, CountryCode::Germany, CountryCode::UnitedStatesOfAmerica] as $country) {
+            foreach (['1.234.567' => '1234567', '1,234,567' => '1234567', '-12.345.678' => '-12345678', '(1,234,567)' => '-1234567', '1.234.567 €' => '1234567', '999.999.999.999' => '999999999999'] as $text => $expected) {
+                $this->assertSame($expected, NumberHelper::normalizeDecimalStringOrNull($text, $country), $text);
+            }
+            foreach (['1.234.56', '1,23,456', '1234.567.890', '1.234,567,890', '01.02.2024'] as $text) {
+                $this->assertNull(NumberHelper::normalizeDecimalStringOrNull($text, $country), $text);
+            }
+        }
+        $this->assertNull(NumberHelper::normalizeDecimalStringOrNull('0.123.456'));
+        // Ein einzelner Trenner bleibt mehrdeutig und gilt wie bisher als Dezimaltrenner.
+        $this->assertSame('1.234', NumberHelper::normalizeDecimalStringOrNull('1.234'));
+        $this->assertSame('1.234', NumberHelper::normalizeDecimalStringOrNull('1,234'));
+
+        $this->assertSame(1234567.0, NumberHelper::normalizeDecimal('1,234,567'));
+        $this->assertSame('1234567,00', NumberHelper::toGermanFormat('1.234.567'));
+        $this->assertFalse(CurrencyHelper::equalsExact('1.234.567', '0'));
+        $this->assertTrue(CurrencyHelper::equalsExact('1.234.567', '1,234,567.00'));
+    }
+
+    public function test_german_format_or_null_does_not_turn_text_into_zero(): void {
+        $this->assertSame('1.234.567,00', NumberHelper::toGermanFormatOrNull('1.234.567', withThousandsSeparator: true));
+        $this->assertSame('0,00', NumberHelper::toGermanFormatOrNull('0'));
+        foreach (['1.2.3', '1.234.56', '01.02.2024', '1,2,3'] as $text) {
+            $this->assertNull(NumberHelper::toGermanFormatOrNull($text), $text);
         }
     }
 }

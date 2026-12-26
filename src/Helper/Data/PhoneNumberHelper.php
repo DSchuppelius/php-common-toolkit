@@ -54,6 +54,15 @@ class PhoneNumberHelper {
     ];
 
     /**
+     * Länder aus {@see COUNTRY_CODES} mit der Verkehrsausscheidungsziffer 0: Sie steht nur vor
+     * der nationalen Nummer und fällt nach der Ländervorwahl weg. In Italien gehört die 0 zur
+     * Nummer, die übrigen Länder kennen keine.
+     *
+     * @var list<string>
+     */
+    private const TRUNK_PREFIX_COUNTRIES = ['DE', 'AT', 'CH', 'FR', 'NL', 'BE', 'GB', 'SE', 'FI'];
+
+    /**
      * Deutsche Mobilfunk-Vorwahlen.
      *
      * @var array<string>
@@ -105,13 +114,15 @@ class PhoneNumberHelper {
     /**
      * Prüft, ob eine Telefonnummer ein gültiges Format hat.
      *
-     * Akzeptiert verschiedene Formate (national und international).
+     * Akzeptiert verschiedene Formate (national und international). Erlaubt sind Ziffern, ein
+     * führendes +, Leerraum, Klammern und die Trenner - / und Punkt; ein Text mit Ziffern
+     * ("Kd-Nr. 4711") ist keine Telefonnummer.
      *
      * @param string|null $phone Die zu prüfende Telefonnummer.
      * @return bool True, wenn das Format grundsätzlich gültig ist.
      */
     public static function isPhoneNumber(?string $phone): bool {
-        if ($phone === null || $phone === '') {
+        if ($phone === null || preg_match('/^[\s(]*\+?[0-9\s()\/.\x{2010}-\x{2013}-]+$/u', $phone) !== 1) {
             return false;
         }
 
@@ -190,7 +201,8 @@ class PhoneNumberHelper {
     }
 
     /**
-     * Normalisiert eine Telefonnummer (entfernt alle nicht-numerischen Zeichen außer +).
+     * Normalisiert eine Telefonnummer auf ihre Ziffern. In internationaler Schreibweise entfallen
+     * die 00 und die Verkehrsausscheidungsziffer nach der Ländervorwahl ("+49 (0) 30 …").
      *
      * @param string $phone Die zu normalisierende Telefonnummer.
      * @return string Die normalisierte Nummer (nur Ziffern).
@@ -199,39 +211,51 @@ class PhoneNumberHelper {
         // Entferne alles außer Ziffern
         $normalized = preg_replace('/[^0-9]/', '', $phone) ?? '';
 
+        if (!self::isInternational($phone)) {
+            return $normalized;
+        }
+
         // Wenn mit 00 beginnend, ersetze durch nichts (Ländervorwahl folgt)
         if (str_starts_with($normalized, '00')) {
             $normalized = substr($normalized, 2);
+        }
+
+        // "(0)" direkt nach der Ländervorwahl nennt die Ziffer ausdrücklich, auch für Länder
+        // ohne Eintrag in der Liste. Weiter hinten kann es die Durchwahl der Zentrale sein.
+        $afterCountryCode = '/^([^0-9]*(?:0[^0-9]*0[^0-9]*)?[0-9](?:[^0-9]*[0-9]){0,2}[^0-9]*)\(\s*0\s*\)(.*)$/s';
+        if (preg_match($afterCountryCode, $phone, $m) === 1 && !str_starts_with($normalized, self::COUNTRY_CODES['IT'])) {
+            return self::normalize($m[1] . $m[2]);
+        }
+
+        foreach (self::TRUNK_PREFIX_COUNTRIES as $country) {
+            $trunk = self::COUNTRY_CODES[$country] . '0';
+            if (str_starts_with($normalized, $trunk)) {
+                return self::COUNTRY_CODES[$country] . substr($normalized, strlen($trunk));
+            }
         }
 
         return $normalized;
     }
 
     /**
-     * Konvertiert eine Telefonnummer ins E.164 Format.
+     * Steht vor der Nummer eine Ländervorwahl ("+49 …", "(+49) …", "0049 …")?
+     */
+    private static function isInternational(string $phone): bool {
+        return preg_match('/^[^0-9+]*(?:\+|0[^0-9]*0)/', $phone) === 1;
+    }
+
+    /**
+     * Konvertiert eine Telefonnummer ins E.164 Format. Die "(0)" bzw. 0 nach der Ländervorwahl
+     * ("+49 (0) 30 …", "+49 030 …") fällt dabei weg, außer sie gehört wie in Italien zur Nummer.
      *
      * @param string $phone Die Telefonnummer.
      * @param string $defaultCountry Der Standard-Ländercode (z.B. 'DE').
      * @return string|null Die Nummer im E.164 Format oder null bei Fehler.
      */
     public static function toE164(string $phone, string $defaultCountry = 'DE'): ?string {
-        // Wenn bereits E.164
-        if (self::isE164($phone)) {
-            return $phone;
-        }
-
-        $phone = trim($phone);
-
-        // Wenn mit + beginnend, normalisiere
-        if (str_starts_with($phone, '+')) {
-            $normalized = '+' . preg_replace('/[^0-9]/', '', substr($phone, 1));
-            return self::isE164($normalized) ? $normalized : null;
-        }
-
         $normalized = self::normalize($phone);
 
-        // Wenn mit 00 begann (wurde bereits entfernt in normalize)
-        if (str_starts_with($phone, '00')) {
+        if (self::isInternational($phone)) {
             $result = '+' . $normalized;
             return self::isE164($result) ? $result : null;
         }

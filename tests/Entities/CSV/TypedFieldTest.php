@@ -226,10 +226,8 @@ final class TypedFieldTest extends BaseTestCase {
             '2026-07-01 08:00:00 CEST',
             '2026-07-01 Europe/Berlin',
             '2026-07-01 08:00 PM',
-            '2026-07-01T24:00:00',
-            // Belegnummer und unmögliches Datum: strtotime() liest beides
+            // Belegnummer: strtotime() liest eine Zone
             '2026-07-01-15',
-            '2026-02-31',
         ];
 
         return array_combine($values, array_map(static fn (string $value): array => [$value], $values));
@@ -253,6 +251,16 @@ final class TypedFieldTest extends BaseTestCase {
         $line = "7;{$value};1,50;\"{$value}\"";
         $this->assertSame($line, DataLine::fromString($line, ';')->toString());
         $this->assertSame($line, (new DataLine(['7', $value, '1,50', "\"{$value}\""], ';'))->toString());
+    }
+
+    public function test_an_impossible_date_stays_text(): void {
+        foreach (['2026-02-31', '2026-07-01T24:00:00', '2026-07-01 +1 week', '0000-00-00'] as $value) {
+            $field = new DataField($value);
+            $this->assertTrue($field->isString(), $value);
+            $this->assertSame($value, $field->getValue());
+        }
+        $this->assertFalse((new DataField('"31.02.2026"'))->isDateTime('d.m.Y'));
+        $this->assertTrue((new DataField('"28.02.2026"'))->isDateTime('d.m.Y'));
     }
 
     public function test_the_kept_text_does_not_outlive_its_value(): void {

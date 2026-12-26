@@ -13,7 +13,10 @@ namespace CommonToolkit\Contracts\Interfaces\CSV;
 interface FieldInterface {
     public const DEFAULT_ENCLOSURE = '"';
 
+    /** Wert des Feldmodells: verdoppelte Enclosures bleiben verdoppelt, Zahlen folgen der Typerkennung. */
     public function getValue(): string;
+    /** Inhalt der Zelle, wie er in der Datei steht (nach RFC 4180 dekodiert). */
+    public function getDecodedValue(): string;
     public function getTypedValue(): mixed;
     public function getRaw(): ?string;
 

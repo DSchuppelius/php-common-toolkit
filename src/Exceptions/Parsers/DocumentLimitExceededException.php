@@ -38,6 +38,9 @@ class DocumentLimitExceededException extends RuntimeException {
     /** Aufbau einer Nachricht: Kopfbereich, Anzahl oder Verschachtelung der MIME-Teile (EmlMessageParser). */
     public const KIND_STRUCTURE = 'structure';
 
+    /** Das Dokument passt nicht in das `memory_limit` des Prozesses (XLSXDocumentParser). */
+    public const KIND_MEMORY = 'memory';
+
     public function __construct(
         string $message,
         private readonly string $kind,
@@ -48,7 +51,7 @@ class DocumentLimitExceededException extends RuntimeException {
         parent::__construct($message);
     }
 
-    /** `bytes`, `rows`, `entries`, `ratio`, `depth` oder `structure`. */
+    /** `bytes`, `rows`, `entries`, `ratio`, `depth`, `structure` oder `memory`. */
     public function getKind(): string {
         return $this->kind;
     }

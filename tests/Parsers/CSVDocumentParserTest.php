@@ -13,7 +13,10 @@ declare(strict_types=1);
 namespace Tests\Parsers;
 
 use CommonToolkit\Entities\CSV\{DataLine, HeaderLine};
+use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
+use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Parsers\CSVDocumentParser;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Contracts\BaseTestCase;
 
@@ -29,6 +32,15 @@ class CSVDocumentParserTest extends BaseTestCase {
     private string $testFileInconsistentQuoted;
     private string $testFileAnsi;
     private string $testFileIso;
+    /** @var list<string> */
+    private array $temporaryFiles = [];
+
+    protected function tearDown(): void {
+        foreach ($this->temporaryFiles as $file) {
+            File::delete($file);
+        }
+        parent::tearDown();
+    }
 
     protected function setUp(): void {
         $base = dirname(__DIR__, 2) . '/.samples/';
@@ -583,5 +595,96 @@ class CSVDocumentParserTest extends BaseTestCase {
         // Vergleiche mit normalem Parsing
         $doc = CSVDocumentParser::fromFile($this->testFileComma, ',', '"', true);
         $this->assertEquals($doc->countRows(), $countWithHeader, 'countRows sollte gleiche Anzahl wie Document liefern');
+    }
+
+    // ===== Unpaarige Anführungszeichen =====
+
+    /** @return array<string, array{callable(string): mixed}> */
+    public static function fileReaders(): array {
+        return [
+            'streamRows' => [static fn (string $file): array => iterator_to_array(CSVDocumentParser::streamRows($file, ';'))],
+            'streamAll' => [static fn (string $file): array => iterator_to_array(CSVDocumentParser::streamAll($file, ';'))],
+            'fromFile' => [static fn (string $file): mixed => CSVDocumentParser::fromFile($file, ';')],
+            'fromFileRange' => [static fn (string $file): mixed => CSVDocumentParser::fromFileRange($file, 2, 5, ';')],
+            'processBatches' => [static fn (string $file): int => CSVDocumentParser::processBatches($file, static fn () => null, delimiter: ';')],
+        ];
+    }
+
+    /** @param callable(string): mixed $read */
+    #[DataProvider('fileReaders')]
+    public function test_stray_quote_is_reported_at_its_own_line(callable $read): void {
+        $file = $this->csvFile("Text;Menge\nRohr 15;1\nRohr 1/2\";5\nRohr 20;2\nRohr 25;3\n");
+
+        $this->assertStringContainsString('Fehler beim Parsen der Zeile 3:', $this->messageOf($read, $file));
+    }
+
+    /** @param callable(string): mixed $read */
+    #[DataProvider('fileReaders')]
+    public function test_open_field_is_reported_at_its_first_line(callable $read): void {
+        $file = $this->csvFile("Text;Menge\nRohr 15;1\n\"Rohr 20;2\nRohr 25;3\nRohr 32;4\nRohr 40;5\n");
+
+        $this->assertStringContainsString('Fehler beim Parsen der Zeile 3:', $this->messageOf($read, $file));
+    }
+
+    public function test_count_rows_counts_lines_after_a_stray_quote(): void {
+        $this->assertSame(3, CSVDocumentParser::countRows($this->csvFile("Text;Menge\nRohr 1/2\";5\nRohr 20;2\n\"mehr\nzeilig\";3\n")));
+    }
+
+    public function test_rows_are_numbered_by_their_first_line(): void {
+        $file = $this->csvFile("Text;Menge\n\"Rohr\n\nverzinkt\";1\nBogen;2\n");
+
+        $values = [];
+        foreach (CSVDocumentParser::streamRows($file, ';') as $lineNumber => $row) {
+            $values[$lineNumber] = $row->getField(0)?->getValue();
+        }
+
+        $this->assertSame([2 => "Rohr\n\nverzinkt", 5 => 'Bogen'], $values);
+    }
+
+    public function test_open_field_over_many_lines_is_read_in_linear_time(): void {
+        $message = self::assertLinearTime(
+            80_000,
+            fn (int $lines): string => $this->csvFile("Text;Menge\n\"Rohr;5\n" . str_repeat("Artikel mit einer etwas längeren Bezeichnung;12\n", $lines)),
+            fn (string $file): string => $this->messageOf(static fn (string $file): array => iterator_to_array(CSVDocumentParser::streamRows($file, ';')), $file),
+        );
+
+        $this->assertStringContainsString('Fehler beim Parsen der Zeile 2:', $message);
+    }
+
+    public function test_record_over_the_limit_stops_reading(): void {
+        $file = $this->csvFile("Text;Menge\nRohr;1\n\"Rohr;5\n" . str_repeat(str_repeat('x', 1023) . "\n", intdiv(CSVDocumentParser::MAX_RECORD_BYTES, 1024) + 10));
+
+        foreach ([static fn (): int => CSVDocumentParser::countRows($file), static fn (): array => iterator_to_array(CSVDocumentParser::streamRows($file, ';'))] as $read) {
+            $exception = null;
+            try {
+                $read();
+            } catch (DocumentLimitExceededException $e) {
+                $exception = $e;
+            }
+
+            $this->assertNotNull($exception);
+            $this->assertSame(DocumentLimitExceededException::KIND_BYTES, $exception->getKind());
+            $this->assertSame(CSVDocumentParser::MAX_RECORD_BYTES, $exception->getLimit());
+            $this->assertStringContainsString('ab Zeile 3', $exception->getMessage());
+        }
+    }
+
+    private function csvFile(string $content): string {
+        $file = sys_get_temp_dir() . '/' . uniqid('csv', true) . '.csv';
+        $this->temporaryFiles[] = $file;
+        File::write($file, $content);
+
+        return $file;
+    }
+
+    /** @param callable(string): mixed $read */
+    private function messageOf(callable $read, string $file): string {
+        try {
+            $read($file);
+        } catch (RuntimeException $e) {
+            return $e->getMessage();
+        }
+
+        return 'keine Ausnahme';
     }
 }

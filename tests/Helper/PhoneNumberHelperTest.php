@@ -12,6 +12,8 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\CountryCode;
 use CommonToolkit\Helper\Data\PhoneNumberHelper;
+use CommonToolkit\ValueObjects\PhoneNumber;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class PhoneNumberHelperTest extends BaseTestCase {
@@ -225,5 +227,47 @@ class PhoneNumberHelperTest extends BaseTestCase {
 
         $formatted = PhoneNumberHelper::formatWithCountryCode('030 12345678', 'international', CountryCode::Germany);
         $this->assertStringStartsWith('+49 ', $formatted);
+    }
+
+    /** @return iterable<string, array{string, string|null}> */
+    public static function trunkPrefixNumbers(): iterable {
+        yield 'Klammer mit Leerzeichen' => ['+49 (0) 30 123456', '+4930123456'];
+        yield 'Klammer ohne Leerzeichen' => ['+49(0)171 1234567', '+491711234567'];
+        yield 'mit 00' => ['0049 (0)30 123456', '+4930123456'];
+        yield 'Österreich' => ['+43 (0) 1 2345678', '+4312345678'];
+        yield 'Land ohne eigenen Eintrag' => ['+90 (0) 212 1234567', '+902121234567'];
+        yield '0 ohne Klammer' => ['+49 030 123456', '+4930123456'];
+        yield '0 ohne Klammer, mit 00' => ['0049 030 123456', '+4930123456'];
+        yield 'schon zusammengeschrieben' => ['+49030123456', '+4930123456'];
+        yield 'Durchwahl bleibt Teil der Nummer' => ['(030) 123456 -10', '+493012345610'];
+        yield 'Ländervorwahl in Klammern' => ['(+49) 30 123456', '+4930123456'];
+        yield 'Text vor der Nummer' => ['Tel.: 0049 (0) 30 123456', '+4930123456'];
+        yield 'Zentrale in Klammern' => ['+49 30 123456-(0)', '+49301234560'];
+        yield 'Klammer in nationaler Schreibweise' => ['(0) 30 123456', '+4930123456'];
+        // In Italien gehört die 0 zur Nummer und wird auch aus dem Ausland gewählt.
+        yield 'Italien' => ['+39 06 12345678', '+390612345678'];
+        yield 'Italien mit Klammer' => ['+39 (0)6 12345678', '+390612345678'];
+        yield 'Land ohne Verkehrsausscheidungsziffer' => ['+225 07 12345678', '+2250712345678'];
+        yield 'zu kurz' => ['+49 (0) 30', null];
+    }
+
+    #[DataProvider('trunkPrefixNumbers')]
+    public function test_to_e164_drops_the_trunk_prefix(string $phone, ?string $expected): void {
+        $this->assertSame($expected, PhoneNumberHelper::toE164($phone, 'DE'));
+    }
+
+    public function test_german_numbers_with_trunk_prefix_in_parentheses(): void {
+        $this->assertTrue(PhoneNumberHelper::isGermanPhoneNumber('+49 (0) 30 12345678'));
+        $this->assertTrue(PhoneNumberHelper::isGermanMobileNumber('+49 (0) 171 1234567'));
+        $this->assertSame('+4930123456', PhoneNumber::of('+49 (0) 30 123456')->getValue());
+    }
+
+    public function test_text_with_digits_is_no_phone_number(): void {
+        foreach (['Kd-Nr. 4711', '4711 Musterstadt', 'RE-2026-0815', '030 123456 Büro', '30+123456', '1.234,56'] as $text) {
+            $this->assertFalse(PhoneNumberHelper::isPhoneNumber($text), $text);
+        }
+        foreach (['+49 (0) 30 / 123 456-78', '(+49) 30 123456', "030\u{00A0}123456", "030 123\u{2013}456", '01.23.45.67.89', '110'] as $phone) {
+            $this->assertTrue(PhoneNumberHelper::isPhoneNumber($phone), $phone);
+        }
     }
 }

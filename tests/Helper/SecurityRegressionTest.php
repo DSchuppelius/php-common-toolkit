@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace Tests\Helper;
 
 use CommonToolkit\Enums\Common\CSV\QuotingStyle;
-use CommonToolkit\Helper\Data\{BankHelper, CreditorIdHelper, SecurityHelper, VatNumberHelper};
+use CommonToolkit\Helper\Data\{BankHelper, CreditorIdHelper, SecurityHelper};
 use CommonToolkit\Helper\Data\CSV\StringHelper;
 use Tests\Contracts\BaseTestCase;
 
@@ -44,13 +44,6 @@ class SecurityRegressionTest extends BaseTestCase {
         // Opt-in via encodeField: a formula-leading field gets the apostrophe.
         $encoded = StringHelper::encodeField('=HYPERLINK("http://evil")', ',', '"', QuotingStyle::MINIMAL, '\\', true);
         $this->assertStringStartsWith("'=", trim($encoded, '"'));
-    }
-
-    public function test_fr_vat_strict_rejects_unverifiable_alphanumeric_key(): void {
-        // Format-only check still accepts the shape …
-        $this->assertTrue(VatNumberHelper::isVatId('FRXX123456789'));
-        // … but strict validation must not report an unverifiable number valid.
-        $this->assertFalse(VatNumberHelper::validateVatId('FRXX123456789', true));
     }
 
     public function test_is_iban_rejects_masked_format(): void {

@@ -14,6 +14,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Helper\Data\IPHelper;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class IPHelperTest extends BaseTestCase {
@@ -154,6 +155,37 @@ class IPHelperTest extends BaseTestCase {
         $this->assertTrue(IPHelper::isPublicIP('100.64.0.1'), 'der Unterschied zu isPublicIP()');
     }
 
+    /** @return array<string, array{string}> */
+    public static function specialPurposeAddresses(): array {
+        return [
+            'Multicast IPv4' => ['224.0.0.1'],
+            'Multicast IPv4, letzte' => ['239.255.255.255'],
+            '6to4-Relay' => ['192.88.99.1'],
+            'Multicast IPv6' => ['ff02::1'],
+            'site-local' => ['fec0::1'],
+            'NAT64 auf Metadatendienst' => ['64:ff9b::a9fe:a9fe'],
+            'NAT64 auf privates Netz' => ['64:ff9b::10.0.0.1'],
+            'NAT64 im eigenen Netz' => ['64:ff9b:1::808:808'],
+            '6to4 auf Metadatendienst' => ['2002:a9fe:a9fe::1'],
+            'Teredo' => ['2001::1'],
+            'Dokumentation' => ['3fff::1'],
+            'SRv6' => ['5f00::1'],
+            'nicht vergeben' => ['4000::1'],
+            'IPv4 in IPv6' => ['::ffff:10.0.0.1'],
+        ];
+    }
+
+    #[DataProvider('specialPurposeAddresses')]
+    public function test_special_purpose_addresses_are_not_global(string $address): void {
+        $this->assertFalse(IPHelper::isGlobalIP($address));
+    }
+
+    public function test_addresses_next_to_special_ranges_stay_global(): void {
+        foreach (['223.255.255.255', '192.88.98.1', '2001:4860:4860::8888', '2003::1', '64:ff9b::8.8.8.8'] as $address) {
+            $this->assertTrue(IPHelper::isGlobalIP($address), $address);
+        }
+    }
+
     // ===== isInRange =====
 
     public function test_is_in_range_i_pv4(): void {
@@ -180,6 +212,37 @@ class IPHelperTest extends BaseTestCase {
         // IPv4 in IPv6-Range sollte false sein
         $this->assertFalse(IPHelper::isInRange('192.168.1.1', '2001:db8::/32'));
         $this->assertFalse(IPHelper::isInRange('::1', '192.168.1.0/24'));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function rangesWithInvalidPrefix(): array {
+        return [
+            'leer' => ['8.8.8.8', '10.0.0.0/'],
+            'Text' => ['8.8.8.8', '10.0.0.0/x'],
+            'Ziffer mit Text' => ['10.0.0.1', '10.0.0.0/8x'],
+            'Netzmaske' => ['10.0.0.1', '10.0.0.0/255.0.0.0'],
+            'Vorzeichen' => ['10.0.0.1', '10.0.0.0/-1'],
+            'zu lang' => ['10.0.0.1', '10.0.0.0/33'],
+            'IPv6 leer' => ['2001:db8::1', 'fd00::/'],
+            'IPv6 Text' => ['2001:db8::1', 'fd00::/zz'],
+            'IPv6 zu lang' => ['fd00::1', 'fd00::/129'],
+        ];
+    }
+
+    #[DataProvider('rangesWithInvalidPrefix')]
+    public function test_an_invalid_prefix_matches_no_address(string $ip, string $cidr): void {
+        $this->assertFalse(IPHelper::isInRange($ip, $cidr));
+    }
+
+    #[DataProvider('rangesWithInvalidPrefix')]
+    public function test_an_invalid_prefix_has_no_range(string $ip, string $cidr): void {
+        $this->expectException(InvalidArgumentException::class);
+        IPHelper::getCIDRRange($cidr);
+    }
+
+    public function test_prefix_zero_matches_every_address(): void {
+        $this->assertTrue(IPHelper::isInRange('8.8.8.8', '0.0.0.0/0'));
+        $this->assertTrue(IPHelper::isInRange('2001:db8::1', '::/0'));
     }
 
     // ===== ipToLong / longToIp =====
