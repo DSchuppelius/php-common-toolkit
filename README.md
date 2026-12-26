@@ -873,6 +873,11 @@ weiter (dort stünden sie für jeden lokalen Nutzer lesbar in der Prozessliste),
 geschützte Metadaten liest `getMetaData()` deshalb aus einer mit qpdf entschlüsselten Kopie im selben privaten
 Ordner (`Encrypted` ist dann `yes`).
 
+Ab Ubuntu 26.04 schränkt ein AppArmor-Profil qpdf ein: Es liest und schreibt nur Dateien mit der Endung `.pdf`,
+`.json` oder `.qdf` und nur im Home-Verzeichnis, unter `/tmp`, `/var/tmp`, `/mnt` und `/media`. Liegen Ein- oder
+Ausgabe woanders, etwa unter `/var/www`, scheitern `encrypt()` und `decrypt()`. Abhilfe ist eine Kopie im Temp-Ordner
+oder eine Regel in `/etc/apparmor.d/local/qpdf`.
+
 ---
 
 ## Externe Programme und nicht vertrauenswürdige Dateien
@@ -1082,6 +1087,8 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 - **Fehler behoben:** `PdfFile::encrypt()` und `decrypt()` gelten auch dann als gelungen, wenn qpdf die Datei nur mit
   Warnungen verarbeitet (Exitcode 3). Nach einem Fehler bleibt keine halbe Ausgabe liegen.
+- **Fehler behoben:** Unter Ubuntu 26.04 scheiterten `PdfFile::encrypt()` sowie `decrypt()` mit Passwort, weil das
+  AppArmor-Profil von qpdf die Argumentdatei ohne Endung sperrte.
 - **Fehler behoben:** `TifFile::repair()` benannte eine Datei ohne Endung in den falschen Ordner um und ließ die Quelle
   nach einer gescheiterten Konvertierung unter dem neuen Namen zurück.
 - **Verhaltensänderung:** Ohne `ext-exif` liefert `ImageRedactHelper` für JPEG mit EXIF-Daten null; bisher konnte der

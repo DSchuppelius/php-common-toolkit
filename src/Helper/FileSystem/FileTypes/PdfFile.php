@@ -333,6 +333,9 @@ class PdfFile extends ConfiguredHelperAbstract {
     /**
      * Schreibt qpdf-Argumente zeilenweise in eine Datei mit Rechten 0600.
      *
+     * Die Endung ist nötig: Das AppArmor-Profil von qpdf (ab Ubuntu 26.04) lässt im Temp-Ordner
+     * nur .pdf, .json und .qdf zu. Eine nicht lesbare Argumentdatei hält qpdf für die Eingabe.
+     *
      * @param list<string> $arguments
      * @throws InvalidArgumentException Wenn ein Argument einen Zeilenumbruch enthält.
      */
@@ -343,6 +346,6 @@ class PdfFile extends ConfiguredHelperAbstract {
             }
         }
 
-        return File::createTemp(implode("\n", $arguments) . "\n", 'qpdf-args-', null, 0600, $dir);
+        return File::createTemp(implode("\n", $arguments) . "\n", 'qpdf-args-', 'json', 0600, $dir);
     }
 }
