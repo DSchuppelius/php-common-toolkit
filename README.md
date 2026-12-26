@@ -969,6 +969,14 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.30.0 — Adressen lesen mit Zeitgrenze
+
+- `File::read()` und `File::tryRead()` nehmen für Adressen (`http`, `https`) HTTP-Optionen an, z. B.
+  `File::tryRead($url, ['timeout' => 2])`. Ohne Angabe gelten jetzt wie bei `openStream()` und `download()` 30 Sekunden
+  und höchstens 5 Weiterleitungen; bisher wartete der Aufruf `default_socket_timeout` ab (meist 60 Sekunden).
+- `File::tryRead()` schreibt auch bei einer Adresse kein Protokoll. Das ist der Weg für Abfragen, deren Adresse
+  persönliche Angaben enthält.
+
 ### 2.29.1 — try-Methoden still auch bei unmöglichen Pfaden
 
 - `File::tryRead()` und die übrigen try-Methoden warfen bei leerem Pfad oder NUL-Byte noch einen `ValueError`. Jetzt

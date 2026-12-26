@@ -599,14 +599,16 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * Liest den Inhalt der angegebenen Datei.
      *
      * @param string $file Der Pfad zur Datei oder eine URL (http/https).
+     * @param array<string, mixed>|null $httpOptions HTTP-Optionen für URLs, z.B. ['timeout' => 2]; ohne Angabe
+     *                                               gelten 30 Sekunden und höchstens 5 Weiterleitungen.
      * @return string Der Inhalt der Datei oder URL.
      * @throws FileNotFoundException Wenn die Datei nicht gefunden wird.
      * @throws Exception Wenn ein Fehler beim Lesen auftritt.
      */
-    public static function read(string $file): string {
+    public static function read(string $file, ?array $httpOptions = null): string {
         // URL-Unterstützung: http:// und https:// Protokolle
-        if (preg_match('#^https?://#i', $file)) {
-            $content = @file_get_contents($file);
+        if (self::isHttpUrl($file)) {
+            $content = @file_get_contents($file, false, self::createHttpStreamContext($httpOptions));
             if ($content === false) {
                 self::logErrorAndThrow(Exception::class, "Fehler beim Abrufen der URL: $file");
             }
@@ -630,14 +632,28 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * Protokolleintrag. Für alle anderen Dateien gilt {@see read()}. Wie alle
      * try-Methoden prüft auch diese keine Windows-Gerätenamen.
      *
-     * @param string $file Der Pfad zur Datei.
+     * Ebenso für eine URL, die nicht antworten muss: Kein Eintrag nennt die Adresse,
+     * die persönliche Angaben tragen kann (z.B. eine IP-Abfrage).
+     *
+     * @param string $file Der Pfad zur Datei oder eine URL (http/https).
+     * @param array<string, mixed>|null $httpOptions HTTP-Optionen für URLs, wie bei {@see read()}.
      * @return string|null Der Inhalt oder null, wenn die Datei fehlt oder nicht lesbar ist.
      */
-    public static function tryRead(string $file): ?string {
+    public static function tryRead(string $file, ?array $httpOptions = null): ?string {
+        if (self::isHttpUrl($file)) {
+            $content = @file_get_contents($file, false, self::createHttpStreamContext($httpOptions));
+
+            return $content === false ? null : $content;
+        }
+
         // Ein Verzeichnis lieferte sonst einen leeren Text statt eines Fehlschlags.
         $content = self::isImpossiblePath($file) || @is_dir($file) ? false : @file_get_contents($file);
 
         return $content === false ? null : $content;
+    }
+
+    private static function isHttpUrl(string $file): bool {
+        return preg_match('#^https?://#i', $file) === 1 && !str_contains($file, "\0");
     }
 
     /**
