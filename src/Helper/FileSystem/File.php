@@ -635,9 +635,18 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      */
     public static function tryRead(string $file): ?string {
         // Ein Verzeichnis lieferte sonst einen leeren Text statt eines Fehlschlags.
-        $content = @is_dir($file) ? false : @file_get_contents($file);
+        $content = self::isImpossiblePath($file) || @is_dir($file) ? false : @file_get_contents($file);
 
         return $content === false ? null : $content;
+    }
+
+    /**
+     * Pfade, die es nicht geben kann (leer oder mit NUL-Byte): PHP wirft dafür einen
+     * ValueError, den `@` nicht unterdrückt. Die try-Methoden behandeln sie wie eine
+     * fehlende Datei.
+     */
+    private static function isImpossiblePath(string $path): bool {
+        return $path === '' || str_contains($path, "\0");
     }
 
     /**
@@ -1706,7 +1715,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn dieser Aufruf die Datei gelöscht hat.
      */
     public static function tryDelete(string $file): bool {
-        if (!@unlink($file)) {
+        if (self::isImpossiblePath($file) || !@unlink($file)) {
             return false;
         }
         unset(self::$mimeTypeCache[$file], self::$chardetCache[$file]);
@@ -1741,7 +1750,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return int|null Die Größe in Bytes oder null, wenn dort keine Datei liegt.
      */
     public static function trySize(string $file): ?int {
-        $size = @is_file($file) ? @filesize($file) : false;
+        $size = !self::isImpossiblePath($file) && @is_file($file) ? @filesize($file) : false;
 
         return $size === false ? null : $size;
     }
@@ -1951,7 +1960,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn dieser Aufruf die Datei umbenannt hat.
      */
     public static function tryRename(string $oldPath, string $newPath): bool {
-        if (!@rename($oldPath, $newPath)) {
+        if (self::isImpossiblePath($oldPath) || self::isImpossiblePath($newPath) || !@rename($oldPath, $newPath)) {
             return false;
         }
         unset(self::$mimeTypeCache[$oldPath], self::$mimeTypeCache[$newPath]);
@@ -2550,7 +2559,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return int|null Unix-Timestamp oder null, wenn die Datei fehlt.
      */
     public static function tryModifiedTime(string $file): ?int {
-        $time = @filemtime($file);
+        $time = self::isImpossiblePath($file) ? false : @filemtime($file);
 
         return $time === false ? null : $time;
     }

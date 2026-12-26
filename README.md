@@ -969,6 +969,11 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.29.1 — try-Methoden still auch bei unmöglichen Pfaden
+
+- `File::tryRead()` und die übrigen try-Methoden warfen bei leerem Pfad oder NUL-Byte noch einen `ValueError`. Jetzt
+  gilt das wie eine fehlende Datei.
+
 ### 2.29.0 — Links beim Löschen, Dateien mit mehreren Bewerbern
 
 - **Fehler behoben:** `File::delete()` entfernte bei einem symbolischen Link dessen Ziel und ließ den Link stehen. Jetzt
