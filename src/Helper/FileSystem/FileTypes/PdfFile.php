@@ -172,7 +172,8 @@ class PdfFile extends ConfiguredHelperAbstract {
     }
 
     /**
-     * Entschlüsselt eine verschlüsselte PDF-Datei.
+     * Entschlüsselt eine verschlüsselte PDF-Datei. Mängel der Eingabe, die qpdf behebt, sind
+     * kein Fehlschlag; bei false bleibt keine neu angelegte Zieldatei zurück.
      *
      * @param string $inputFile  Pfad zur verschlüsselten PDF-Datei.
      * @param string $outputFile Pfad zur entschlüsselten Zieldatei.
@@ -193,7 +194,7 @@ class PdfFile extends ConfiguredHelperAbstract {
     }
 
     /**
-     * Verschlüsselt eine PDF-Datei mit Passwortschutz.
+     * Verschlüsselt eine PDF-Datei mit Passwortschutz. Mängel und Fehlschläge wie bei {@see decrypt()}.
      *
      * @param string $inputFile  Pfad zur Quell-PDF-Datei.
      * @param string $outputFile Pfad zur verschlüsselten Zieldatei.
@@ -228,8 +229,7 @@ class PdfFile extends ConfiguredHelperAbstract {
             }
 
             $output = [];
-            $resultCode = 0;
-            if (!Shell::executeShellCommand($command, $output, $resultCode)) {
+            if (!self::runQpdf($command, $outputFile, $output)) {
                 return self::logErrorAndReturn(false, "Fehler beim Verschlüsseln der PDF-Datei $inputFile.");
             }
         } finally {
@@ -288,14 +288,36 @@ class PdfFile extends ConfiguredHelperAbstract {
                 self::logErrorAndThrow(Exception::class, "pdf-decrypt wurde nicht konfiguriert oder ist nicht installiert.");
             }
 
-            $resultCode = 0;
-
-            return Shell::executeShellCommand($command, $output, $resultCode);
+            return self::runQpdf($command, $outputFile, $output);
         } finally {
             if ($dir !== null) {
                 Folder::delete($dir, true);
             }
         }
+    }
+
+    /**
+     * Startet qpdf. Exit-Code 3 ist kein Fehlschlag: Die Eingabe hatte Mängel (etwa einen falschen
+     * startxref), die Ausgabe ist vollständig. Scheitert der Lauf, bleibt keine neue Datei mit
+     * halbem oder entschlüsseltem Inhalt liegen.
+     *
+     * @param list<string> $output Ausgabezeilen von qpdf.
+     */
+    private static function runQpdf(string $command, string $outputFile, array &$output): bool {
+        $existed = File::exists($outputFile) || File::isLink($outputFile);
+        $resultCode = 0;
+        if (Shell::executeShellCommand($command, $output, $resultCode, expectedResultCode: null) && in_array($resultCode, [0, 3], true)) {
+            self::logWarningIf($resultCode === 3, "qpdf hat Mängel der Eingabe behoben: $outputFile");
+
+            return true;
+        }
+
+        self::logWarning("qpdf ist gescheitert (Exit-Code: $resultCode)");
+        if (!$existed) {
+            File::tryDelete($outputFile);
+        }
+
+        return false;
     }
 
     /**

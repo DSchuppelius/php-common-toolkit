@@ -14,6 +14,7 @@ namespace CommonToolkit\Helper\Data;
 
 use CommonToolkit\Contracts\Abstracts\HelperAbstract;
 use CommonToolkit\Helper\FileSystem\File;
+use ERRORToolkit\Exceptions\FileSystemException;
 use Exception;
 use InvalidArgumentException;
 
@@ -177,7 +178,8 @@ class SecurityHelper extends HelperAbstract {
      * In verteilten/Multi-Server-Setups MUSS dasselbe Geheimnis auf allen
      * Instanzen gesetzt werden (z. B. aus dem App-Key/Secret-Store). Ist nichts
      * gesetzt, wird die Umgebungsvariable CSRF_SECRET genutzt bzw. als letzter
-     * Fallback ein per-Host persistiertes Zufallsgeheimnis (0600) erzeugt.
+     * Fallback ein per-Host persistiertes Zufallsgeheimnis (0600) erzeugt. Dessen
+     * Datei gilt nur, wenn sie dem Prozess gehört und niemand sonst sie lesen kann.
      */
     public static function setCsrfSecret(string $secret): void {
         if (strlen($secret) < 16) {
@@ -195,32 +197,52 @@ class SecurityHelper extends HelperAbstract {
 
         $env = getenv('CSRF_SECRET');
         if (is_string($env) && strlen($env) >= 16) {
-            self::$csrfSecret = $env;
-
-            return $env;
+            return self::$csrfSecret = $env;
         }
 
         // Fallback: per-Host persistiertes Zufallsgeheimnis, damit Tokens ohne
         // explizite Konfiguration über Requests hinweg gültig bleiben.
         $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'csrf-secret-' . hash('sha256', __DIR__) . '.key';
-        if (is_file($path) && !is_link($path)) {
-            $existing = @file_get_contents($path);
-            if (is_string($existing) && strlen($existing) >= 16) {
-                self::$csrfSecret = $existing;
 
+        return self::$csrfSecret = self::readCsrfSecret($path) ?? self::createCsrfSecret($path);
+    }
+
+    /**
+     * Der Dateiname ist vorhersagbar: Wer das Geheimnis dort vorab ablegt oder mitliest,
+     * fälscht Tokens. Eine fremde, verlinkte oder für andere offene Datei zählt nicht.
+     */
+    private static function readCsrfSecret(string $path): ?string {
+        $secret = File::isOwnedByProcess($path, true) ? File::tryRead($path) : null;
+
+        return $secret !== null && strlen($secret) >= 16 ? $secret : null;
+    }
+
+    private static function createCsrfSecret(string $path): string {
+        $secret = bin2hex(random_bytes(32));
+        $temp = null;
+        try {
+            $temp = File::createTemp($secret, 'csrf-secret-', null, 0600, dirname($path));
+            // Der Link entsteht nur, wenn es den Namen noch nicht gibt; sonst war ein
+            // anderer Prozess schneller, oder dort liegt etwas Unbrauchbares.
+            if (@link($temp, $path)) {
+                return $secret;
+            }
+            $existing = self::readCsrfSecret($path);
+            if ($existing !== null) {
                 return $existing;
             }
-        }
-
-        $secret = bin2hex(random_bytes(32));
-        if (!is_link($path)) {
-            if (@file_put_contents($path, $secret, LOCK_EX) !== false) {
-                @chmod($path, 0600);
+            if (File::tryRename($temp, $path)) {
+                return $secret;
+            }
+        } catch (FileSystemException) {
+            // Temp-Ordner nicht beschreibbar: wie unten nur für diesen Prozess.
+        } finally {
+            if ($temp !== null) {
+                File::tryDelete($temp);
             }
         }
-        self::$csrfSecret = $secret;
 
-        return $secret;
+        return self::logErrorAndReturn($secret, "CSRF-Geheimnis lässt sich nicht in $path ablegen; Tokens gelten nur in diesem Prozess. CSRF_SECRET setzen.");
     }
 
     /**
@@ -413,7 +435,9 @@ class SecurityHelper extends HelperAbstract {
     }
 
     /**
-     * Implementiert einfaches Rate-Limiting basierend auf IP/User.
+     * Implementiert einfaches Rate-Limiting basierend auf IP/User. Der Zählerstand liegt
+     * je Host im Temp-Ordner (0600) und wird unter Sperre fortgeschrieben; ist er nicht
+     * lesbar oder gehört er einem anderen Benutzer, wird verweigert.
      *
      * @param string $identifier Eindeutiger Identifier (IP, User-ID, etc.)
      * @param int $maxAttempts Maximale Versuche
@@ -429,41 +453,99 @@ class SecurityHelper extends HelperAbstract {
             // Simple File-basierte Rate-Limiting (für Produktionsumgebung Redis/Memcached verwenden)
             $rateLimitFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $key . '.tmp';
 
-            $attempts = [];
-            if (File::exists($rateLimitFile)) {
-                try {
-                    $data = File::read($rateLimitFile);
-                    $attempts = JsonHelper::decode($data);
-                } catch (Exception) {
-                    $attempts = [];
+            $handle = self::openRateLimitFile($rateLimitFile);
+            try {
+                $attempts = self::readRateLimitAttempts($handle);
+                if ($attempts === null) {
+                    // Wie viele Versuche es waren, ist unbekannt: Das Fenster gilt als ausgeschöpft.
+                    self::writeRateLimitAttempts($handle, array_fill(0, max(1, $maxAttempts), $currentTime));
+
+                    return self::logWarningAndReturn(false, "Rate-Limit-Zustand nicht lesbar (verweigert) für: {$identifier}, Aktion: {$action}");
                 }
+
+                // Alte Versuche bereinigen
+                $attempts = array_values(array_filter($attempts, static fn (float|int $timestamp): bool => ($currentTime - $timestamp) < $timeWindow));
+
+                // Prüfen ob Limit überschritten
+                if (count($attempts) >= $maxAttempts) {
+                    return self::logWarningAndReturn(false, "Rate-Limit überschritten für: {$identifier}, Aktion: {$action}");
+                }
+
+                // Aktuellen Versuch hinzufügen
+                $attempts[] = $currentTime;
+                self::writeRateLimitAttempts($handle, $attempts);
+            } finally {
+                fclose($handle);
             }
-
-            // Korrupter/unerwarteter State-Inhalt darf nicht zum Fail-Open
-            // führen (array_filter auf Nicht-Array wäre ein TypeError).
-            if (!is_array($attempts)) {
-                $attempts = [];
-            }
-
-            // Alte Versuche bereinigen
-            $attempts = array_filter($attempts, function ($timestamp) use ($currentTime, $timeWindow) {
-                return is_numeric($timestamp) && ($currentTime - $timestamp) < $timeWindow;
-            });
-
-            // Prüfen ob Limit überschritten
-            if (count($attempts) >= $maxAttempts) {
-                return self::logWarningAndReturn(false, "Rate-Limit überschritten für: {$identifier}, Aktion: {$action}");
-            }
-
-            // Aktuellen Versuch hinzufügen
-            $attempts[] = $currentTime;
-            File::write($rateLimitFile, JsonHelper::encode($attempts));
 
             return self::logDebugAndReturn(true, "Rate-Limit geprüft: {$identifier}, Versuche: " . count($attempts) . "/{$maxAttempts}");
         } catch (Exception $e) {
             // Fail-closed: eine Sicherheitsschranke darf im Fehlerfall nicht
             // durchlassen, sonst ist sie durch Provozieren von Fehlern umgehbar.
             return self::logErrorAndReturn(false, "Fehler bei Rate-Limiting (verweigert): " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Öffnet die Zustandsdatei und wartet auf die Sperre; fclose() gibt sie frei.
+     *
+     * @return resource
+     * @throws Exception Wenn die Datei fremd ist oder sich nicht öffnen oder sperren lässt.
+     */
+    private static function openRateLimitFile(string $path): mixed {
+        if (!File::exists($path) && !File::isLink($path)) {
+            // Mit Inhalt einhängen: Eine leere Datei heißt „Zustand verloren“ und sperrt.
+            $temp = File::createTemp('[]', 'rate_limit_', null, 0600, dirname($path));
+            if (!@link($temp, $path) && @lstat($path) === false) {
+                // Dateisystem ohne harte Links
+                File::tryRename($temp, $path);
+            }
+            File::tryDelete($temp);
+        }
+        if (!File::isOwnedByProcess($path)) {
+            throw new Exception("Zustandsdatei fehlt oder gehört einem anderen Benutzer: $path");
+        }
+        @chmod($path, 0600);
+        File::forgetCaches($path);
+
+        $handle = @fopen($path, 'r+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            throw new Exception("Zustandsdatei lässt sich nicht sperren: $path");
+        }
+
+        return $handle;
+    }
+
+    /**
+     * @param resource $handle
+     * @return list<float|int>|null Zeitpunkte der Versuche oder null, wenn der Inhalt keine Liste davon ist.
+     */
+    private static function readRateLimitAttempts(mixed $handle): ?array {
+        $attempts = JsonHelper::tryDecode((string) stream_get_contents($handle));
+        if (!is_array($attempts)) {
+            return null;
+        }
+
+        $timestamps = [];
+        foreach ($attempts as $timestamp) {
+            if (!is_int($timestamp) && !is_float($timestamp)) {
+                return null;
+            }
+            $timestamps[] = $timestamp;
+        }
+
+        return $timestamps;
+    }
+
+    /**
+     * @param resource $handle
+     * @param list<float|int> $attempts
+     * @throws Exception Wenn der Stand nicht vollständig geschrieben ist.
+     */
+    private static function writeRateLimitAttempts(mixed $handle, array $attempts): void {
+        $state = JsonHelper::encode($attempts);
+        if (!rewind($handle) || fwrite($handle, $state) !== strlen($state) || !ftruncate($handle, strlen($state)) || !fflush($handle)) {
+            throw new Exception('Zustandsdatei lässt sich nicht schreiben');
         }
     }
 

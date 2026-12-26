@@ -52,6 +52,7 @@ final class PdfFilePasswordTest extends BaseTestCase {
             done
             for a in "$@"; do vorletzt=$letzt; letzt=$a; done
             sed 's/GESCHUETZT/OFFEN/' "$vorletzt" > "$letzt"
+            exit "${CKT_QPDF_EXIT:-0}"
             SH;
         $pdfinfo = <<<'SH'
             #!/bin/sh
@@ -108,6 +109,18 @@ final class PdfFilePasswordTest extends BaseTestCase {
         $this->assertSame([], $probe['tempLeft'], 'Die entschluesselte Kopie darf nicht liegen bleiben.');
     }
 
+    /** Bricht qpdf mitten im Schreiben ab, bliebe sonst entschluesselter Inhalt liegen. */
+    public function test_abgebrochene_ausgabe_bleibt_nicht_liegen(): void {
+        foreach (['decrypt', 'encrypt'] as $case) {
+            $this->assertFalse($this->runProbe($case, self::PASSWORD, null, 2)['result'], $case);
+            $this->assertFileDoesNotExist($this->workDir . '/ausgabe.pdf', $case);
+
+            $this->assertTrue($this->runProbe($case, self::PASSWORD, null, 3)['result'], $case);
+            $this->assertFileExists($this->workDir . '/ausgabe.pdf', $case);
+            unlink($this->workDir . '/ausgabe.pdf');
+        }
+    }
+
     /**
      * @param list<string> $log
      */
@@ -122,7 +135,7 @@ final class PdfFilePasswordTest extends BaseTestCase {
     /**
      * @return array{result: bool, metadata: array<string, string>|null, log: list<string>, tempLeft: list<string>}
      */
-    private function runProbe(string $case, string $password, ?string $owner = null): array {
+    private function runProbe(string $case, string $password, ?string $owner = null, int $qpdfExit = 0): array {
         $logFile = $this->workDir . '/qpdf.log';
         $arguments = [PHP_BINARY, dirname(__DIR__) . '/scripts/pdf_password_probe.php', $case, $this->workDir . '/geschuetzt.pdf', $this->workDir . '/ausgabe.pdf', $password];
         if ($owner !== null) {
@@ -133,6 +146,7 @@ final class PdfFilePasswordTest extends BaseTestCase {
             'PATH' => $this->workDir . '/bin' . PATH_SEPARATOR . (getenv('PATH') ?: '/usr/bin:/bin'),
             'TMPDIR' => $this->workDir . '/tmp',
             'CKT_QPDF_LOG' => $logFile,
+            'CKT_QPDF_EXIT' => (string) $qpdfExit,
         ], null, 60.0);
         $process->run();
 

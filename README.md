@@ -1055,6 +1055,56 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
   `CSVGenerator` entschärfen Formeln beim Export (CWE-1236). Vorgabe bleibt aus.
 - **Fehler behoben:** Ein NUL-Byte im `Date`-Kopf ergibt in `EmlMessageParser` kein Datum statt eines `ValueError`.
 
+**Dateien und Ordner**
+
+- **Fehler behoben:** `File::mimeType()` und `File::chardet()` lieferten nach dem Austausch einer Datei am selben Pfad
+  den Typ bzw. die Kodierung der alten. Beide richten sich jetzt nach dem Inhalt.
+- **Fehler behoben:** Unter Linux und macOS fanden `File` und `Folder` vorhandene Dateien mit einem Windows-Gerätenamen
+  (`aux.txt`, `con`) nicht; sie lassen sich jetzt lesen, kopieren und löschen. Neu anlegen lassen sie sich weiterhin nicht.
+- **Verhaltensänderung:** `File::lineCount()` zählt nach dem letzten Zeilenumbruch keine leere Zeile mehr mit: `a\nb\n`
+  sind zwei Zeilen, bisher drei.
+- **Verhaltensänderung:** `Folder::copy()` und `ZipFile::createFromDirectory()` lassen symbolische Links aus und
+  protokollieren das; `followSymlinks: true` folgt ihnen, bei `Folder::copy()` mit Schutz vor Kreisen. Ein Ziel innerhalb
+  der Quelle lehnt `Folder::copy()` rekursiv mit `InvalidArgumentException` ab.
+- `File::create()`, `createTemp()` und `write()` mit Rechten legen neue Dateien schon beim Öffnen nur für den Eigentümer
+  an, statt die Rechte erst nach dem Schreiben zu setzen.
+- Neu: `File::isOwnedByProcess()` prüft vor dem Benutzen einer Datei an einem vorhersagbaren Pfad, ob sie dem eigenen
+  Benutzer gehört und kein Link ist.
+
+**Archive**
+
+- **Verhaltensänderung:** `ZipFile::create()` ersetzt ein vorhandenes Archiv, statt es zu ergänzen, und wirft, wenn keine
+  der Quellen existiert. Schlägt das Packen fehl, bleibt das alte Archiv erhalten.
+- **Verhaltensänderung:** Weicht ein Eintrag von der Größe in seinem Kopf ab, lehnen `ZipFile::extract()`,
+  `readEntries()` und `readEntriesFromFile()` das Archiv ab, statt gekürzte Daten zu liefern.
+
+**PDF, TIFF und Bilder**
+
+- **Fehler behoben:** `PdfFile::encrypt()` und `decrypt()` gelten auch dann als gelungen, wenn qpdf die Datei nur mit
+  Warnungen verarbeitet (Exitcode 3). Nach einem Fehler bleibt keine halbe Ausgabe liegen.
+- **Fehler behoben:** `TifFile::repair()` benannte eine Datei ohne Endung in den falschen Ordner um und ließ die Quelle
+  nach einer gescheiterten Konvertierung unter dem neuen Namen zurück.
+- **Verhaltensänderung:** Ohne `ext-exif` liefert `ImageRedactHelper` für JPEG mit EXIF-Daten null; bisher konnte der
+  Balken bei gedrehten Aufnahmen neben der Stelle liegen.
+- `OfficeHelper` benutzt die gemeinsame Profilvorlage nur, wenn sie dem eigenen Benutzer gehört und für andere
+  geschlossen ist.
+
+**Kryptografie und Security-Helfer**
+
+- `CryptoHelper::decrypt()` lehnt bei CBC einen IV ab, der nicht 16 Byte lang ist. Das Format ist unverändert,
+  gespeicherte Chiffrate bleiben lesbar.
+- **Fehler behoben:** `encrypt()`, `secureHash()`, `createHmac()`, `rsaEncrypt()` und `rsaSign()` lehnten den Text `0`
+  als leer ab.
+- **Verhaltensänderung:** `SecurityHelper::checkRateLimit()` zählt gleichzeitige Anfragen unter einer Sperre. Ist der
+  Zähler unlesbar oder gehört er einem anderen Benutzer, lehnt die Prüfung ab, statt von vorn zu zählen.
+- **Verhaltensänderung:** Das CSRF-Geheimnis aus dem Temp-Ordner gilt nur, wenn die Datei dem eigenen Benutzer gehört und
+  für andere geschlossen ist. Lässt es sich nicht ablegen, gilt es nur für den laufenden Prozess: dann `CSRF_SECRET` setzen.
+
+**Paket**
+
+- `composer.json` nennt jetzt alle Erweiterungen, die das Paket ohne Ersatz braucht: zusätzlich `ctype`, `iconv`,
+  `mbstring` und `simplexml`. `openssl` steht für `CryptoHelper` unter `suggest`.
+
 ### 2.31.0 — Grenzen für XLSX, strenge Datumsprüfung, CSV ohne doppelte Kodierung
 
 **XLSX**

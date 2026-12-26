@@ -30,17 +30,24 @@
   "require": {
     "php": ">=8.2 <8.7",
     "ext-bcmath": "*",
+    "ext-ctype": "*",
     "ext-dom": "*",
+    "ext-iconv": "*",
     "ext-intl": "*",
+    "ext-mbstring": "*",
+    "ext-simplexml": "*",
     "ext-xmlreader": "*",
     "ext-zip": "*",
     "dschuppelius/php-config-toolkit": "^0.5.11",
+    "dschuppelius/php-error-toolkit": "^2.8.1",
     "maxmind-db/reader": "^1.11",
+    "psr/log": "^3.0",
     "symfony/process": "^6.4 || ^7.0 || ^8.0"
   },
   "suggest": {
     "ext-gd": "Bilder schwärzen (ImageRedactHelper)",
-    "ext-exif": "EXIF-Drehung von JPEG vor dem Schwärzen anwenden (ImageRedactHelper)"
+    "ext-exif": "Nötig, um JPEG mit EXIF-Daten zu schwärzen (ImageRedactHelper)",
+    "ext-openssl": "Verschlüsseln, Signieren und RSA (CryptoHelper)"
   },
   "autoload-dev": {
     "psr-4": {

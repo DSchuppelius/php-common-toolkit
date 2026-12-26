@@ -124,8 +124,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * @return bool True, wenn das Verzeichnis existiert, andernfalls false.
      */
     public static function exists(string $directory): bool {
-        // Windows-reservierte Gerätenamen ignorieren (auch auf Linux für Samba-Kompatibilität)
-        if (File::isWindowsReservedName($directory)) {
+        if (File::isDeviceName($directory)) {
             return self::logDebugAndReturn(false, "Windows-reservierter Gerätename ignoriert: $directory");
         }
 
@@ -146,42 +145,69 @@ class Folder extends HelperAbstract implements FileSystemInterface {
     /**
      * Kopiert ein Verzeichnis und dessen Inhalt in ein anderes Verzeichnis.
      *
+     * Symbolische Links im Quellverzeichnis werden ausgelassen und als Warnung gemeldet;
+     * sonst landete Inhalt von außerhalb in der Kopie. Ist `$sourceDirectory` selbst ein
+     * Link, wird das verlinkte Verzeichnis kopiert.
+     *
      * @param string $sourceDirectory Das Quellverzeichnis.
      * @param string $destinationDirectory Das Zielverzeichnis.
      * @param bool $recursive Ob rekursiv kopiert werden soll (Standard: false).
+     * @param bool $followSymlinks Ob statt verlinkter Dateien und Verzeichnisse deren Inhalt kopiert
+     *                             wird (Standard: false; dann mit Schutz gegen Link-Zyklen).
      * @throws FolderNotFoundException Wenn das Quellverzeichnis nicht existiert.
+     * @throws InvalidArgumentException Wenn das Ziel einer rekursiven Kopie im Quellverzeichnis liegt.
      * @throws Exception Wenn ein Fehler beim Kopieren auftritt.
      */
-    public static function copy(string $sourceDirectory, string $destinationDirectory, bool $recursive = false): void {
+    public static function copy(string $sourceDirectory, string $destinationDirectory, bool $recursive = false, bool $followSymlinks = false): void {
         $sourceDirectory = self::getRealPath($sourceDirectory);
         $destinationDirectory = self::getRealPath($destinationDirectory);
-
-        if (File::isWindowsReservedName($destinationDirectory)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "Ungültiger Zielverzeichnisname (Windows-reservierter Name): $destinationDirectory");
-        }
 
         if (!self::exists($sourceDirectory)) {
             self::logErrorAndThrow(FolderNotFoundException::class, "Das Verzeichnis $sourceDirectory existiert nicht");
         }
 
+        $realSource = realpath($sourceDirectory) ?: $sourceDirectory;
+        $realDestination = @realpath($destinationDirectory);
+        if ($realDestination === false) {
+            // Noch nicht angelegt; der Elternordner muss da sein, create() legt nur eine Ebene an.
+            $parent = @realpath(dirname($destinationDirectory)) ?: dirname($destinationDirectory);
+            $realDestination = rtrim($parent, '/\\') . DIRECTORY_SEPARATOR . basename($destinationDirectory);
+        }
+        if ($recursive && str_starts_with($realDestination, rtrim($realSource, '/\\') . DIRECTORY_SEPARATOR)) {
+            self::logErrorAndThrow(InvalidArgumentException::class, "Das Ziel $destinationDirectory liegt im Quellverzeichnis $sourceDirectory; die Kopie enthielte sich selbst");
+        }
+
+        self::copyContents($sourceDirectory, $destinationDirectory, $recursive, $followSymlinks, [$realSource => true, $realDestination => true]);
+    }
+
+    /**
+     * @param array<string, true> $open Reale Pfade der Verzeichnisse, in denen die Kopie gerade steckt, und das
+     *                                  Ziel. Nur sie wären ein Zyklus; ein zweimal verlinktes Verzeichnis nicht.
+     * @throws Exception
+     */
+    private static function copyContents(string $sourceDirectory, string $destinationDirectory, bool $recursive, bool $followSymlinks, array $open): void {
+        self::validateNotReservedName($destinationDirectory);
         if (!self::exists($destinationDirectory)) {
             self::create($destinationDirectory);
         }
 
-        $files = array_diff(scandir($sourceDirectory), ['.', '..']);
-
-        foreach ($files as $file) {
+        foreach (self::entries($sourceDirectory) as $file) {
             $sourcePath = $sourceDirectory . DIRECTORY_SEPARATOR . $file;
             $destinationPath = $destinationDirectory . DIRECTORY_SEPARATOR . $file;
 
-            if (is_dir($sourcePath)) {
-                if ($recursive) {
-                    self::copy($sourcePath, $destinationPath, true);
-                } else {
-                    self::create($destinationPath);
-                }
-            } else {
+            if (!$followSymlinks && is_link($sourcePath)) {
+                self::logWarning("Symbolischer Link wird nicht kopiert: $sourcePath");
+            } elseif (!is_dir($sourcePath)) {
                 File::copy($sourcePath, $destinationPath);
+            } elseif (!$recursive) {
+                self::create($destinationPath);
+            } else {
+                $real = realpath($sourcePath);
+                if ($real === false || isset($open[$real])) {
+                    self::logWarning("Verzeichnis enthielte sich selbst und wird nicht kopiert: $sourcePath");
+                    continue;
+                }
+                self::copyContents($sourcePath, $destinationPath, true, $followSymlinks, $open + [$real => true]);
             }
         }
 
@@ -463,7 +489,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * in heißen Pfaden (je Request, je Ereignis). Gegenstück zu {@see File::isFile()}.
      */
     public static function isDirectory(string $path): bool {
-        if (File::isWindowsReservedName($path) || self::isBlockedByOpenBasedir($path)) {
+        if (File::isDeviceName($path) || self::isBlockedByOpenBasedir($path)) {
             return false;
         }
 
@@ -949,7 +975,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      */
     public static function isReadable(string $directory, bool $logging = true): bool {
         if (!$logging) {
-            return !File::isWindowsReservedName($directory) && @is_dir($directory) && @is_readable($directory);
+            return !File::isDeviceName($directory) && @is_dir($directory) && @is_readable($directory);
         }
         $directory = self::getRealPath($directory);
         if (!self::exists($directory)) {
@@ -971,7 +997,7 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      */
     public static function isWritable(string $directory, bool $logging = true): bool {
         if (!$logging) {
-            return !File::isWindowsReservedName($directory) && @is_dir($directory) && @is_writable($directory);
+            return !File::isDeviceName($directory) && @is_dir($directory) && @is_writable($directory);
         }
         $directory = self::getRealPath($directory);
         if (!self::exists($directory)) {

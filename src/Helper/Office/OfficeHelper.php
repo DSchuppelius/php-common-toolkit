@@ -314,16 +314,22 @@ final class OfficeHelper extends ConfiguredHelperAbstract {
      * Die Initialisierung ist gegen gleichzeitige Prozesse abgesichert: jeder
      * initialisiert in ein eigenes Verzeichnis und benennt es atomar auf den
      * Vorlagenpfad um; der Verlierer verwirft seines und nutzt das des Gewinners.
+     * Liegt unter dem Pfad etwas Fremdes, gibt es keine Vorlage.
      *
      * @param string $hardening Die Eintraege aus {@see hardeningItems()}.
      */
     private static function profileTemplate(string $hardening): ?string {
         $template = self::templatePath($hardening);
-        if (is_file($template . DIRECTORY_SEPARATOR . self::PROFILE_MARKER)) {
+        if (self::isOwnTemplate($template)) {
             return $template;
         }
         if (self::$templateUnavailable) {
             return null;
+        }
+        if (@lstat($template) !== false && !File::isOwnedByProcess($template, true)) {
+            self::$templateUnavailable = true;
+
+            return self::logWarningAndReturn(null, "LibreOffice-Profilvorlage $template gehoert einem anderen Benutzer, ist ein Link oder steht anderen offen und wird nicht benutzt; jeder Aufruf startet mit einem Profil, das nur die Haertung traegt.");
         }
 
         $initDir = self::newTempDir('lo-init');
@@ -337,13 +343,22 @@ final class OfficeHelper extends ConfiguredHelperAbstract {
         self::removeDir($initDir);
 
         // Ein anderer Prozess war schneller: dessen Vorlage nutzen.
-        if (is_file($template . DIRECTORY_SEPARATOR . self::PROFILE_MARKER)) {
+        if (self::isOwnTemplate($template)) {
             return $template;
         }
 
         self::$templateUnavailable = true;
 
         return self::logWarningAndReturn(null, 'LibreOffice-Profilvorlage konnte nicht angelegt werden; jeder Aufruf startet mit einem Profil, das nur die Haertung traegt.');
+    }
+
+    /**
+     * Ob dort eine fertige Vorlage dieses Benutzers liegt, die niemand sonst aendern kann.
+     * Der Pfad ist vorhersagbar: Eine fremde Vorlage braechte ihre eigenen Eintraege und
+     * Erweiterungen in jeden Aufruf, die Haertung ueberstimmt nur ihre Einstellungen.
+     */
+    private static function isOwnTemplate(string $template): bool {
+        return File::isOwnedByProcess($template, true) && is_file($template . DIRECTORY_SEPARATOR . self::PROFILE_MARKER);
     }
 
     /**

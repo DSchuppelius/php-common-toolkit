@@ -267,9 +267,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_method(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $doc = CSVDocumentParser::fromFile($this->testFileComma, ',', '"', true);
 
@@ -278,9 +276,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_with_start_line(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         // Teste ab Zeile 2 (überspringt Header)
         $doc = CSVDocumentParser::fromFile($this->testFileComma, ',', '"', true, 2);
@@ -292,9 +288,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_range(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         // Teste Zeilen 1-3
         $doc = CSVDocumentParser::fromFileRange($this->testFileComma, 1, 3, ',', '"', true);
@@ -311,9 +305,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_with_ansi_encoding(): void {
-        if (!file_exists($this->testFileAnsi)) {
-            $this->markTestSkipped('ansi.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileAnsi);
 
         $doc = CSVDocumentParser::fromFile($this->testFileAnsi, ';', '"', true);
 
@@ -336,9 +328,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_with_ansi_encoding_all_rows(): void {
-        if (!file_exists($this->testFileAnsi)) {
-            $this->markTestSkipped('ansi.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileAnsi);
 
         $doc = CSVDocumentParser::fromFile($this->testFileAnsi, ';', '"', true);
 
@@ -366,9 +356,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_with_iso_encoding(): void {
-        if (!file_exists($this->testFileIso)) {
-            $this->markTestSkipped('iso.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileIso);
 
         $doc = CSVDocumentParser::fromFile($this->testFileIso, ';', '"', true);
 
@@ -380,9 +368,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_from_file_range_with_ansi_encoding(): void {
-        if (!file_exists($this->testFileAnsi)) {
-            $this->markTestSkipped('ansi.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileAnsi);
 
         // Teste Zeilen 1-2 (Header + erste Datenzeile)
         $doc = CSVDocumentParser::fromFileRange($this->testFileAnsi, 1, 2, ';', '"', true);
@@ -447,9 +433,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_rows(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $rowCount = 0;
         foreach (CSVDocumentParser::streamRows($this->testFileComma, ',', '"', true) as $lineNumber => $row) {
@@ -462,9 +446,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_rows_without_header(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $rowCountWithHeader = 0;
         foreach (CSVDocumentParser::streamRows($this->testFileComma, ',', '"', true) as $row) {
@@ -481,9 +463,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_all(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $headerFound = false;
         $rowCount = 0;
@@ -503,9 +483,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_rows_with_multi_line_fields(): void {
-        if (!file_exists($this->testFileMultiLine)) {
-            $this->markTestSkipped('multiline.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileMultiLine);
 
         $foundMultiLine = false;
         foreach (CSVDocumentParser::streamRows($this->testFileMultiLine, ',', '"', true) as $row) {
@@ -524,9 +502,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_read_header(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $header = CSVDocumentParser::readHeader($this->testFileComma, ',', '"');
 
@@ -535,9 +511,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_process_batches(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         $batchesProcessed = 0;
         $totalRowsFromBatches = 0;
@@ -564,9 +538,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_rows_with_encoding_conversion(): void {
-        if (!file_exists($this->testFileAnsi)) {
-            $this->markTestSkipped('ansi.csv Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileAnsi);
 
         $foundMuenchen = false;
         foreach (CSVDocumentParser::streamRows($this->testFileAnsi, ';', '"', true, false, true) as $row) {
@@ -582,9 +554,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_stream_rows_compared_to_from_file(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         // Vergleiche Streaming mit normalem Parsing
         $docFromFile = CSVDocumentParser::fromFile($this->testFileComma, ',', '"', true);
@@ -611,9 +581,7 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     public function test_count_rows(): void {
-        if (!file_exists($this->testFileComma)) {
-            $this->markTestSkipped('Test-Datei nicht gefunden');
-        }
+        $this->assertFileExists($this->testFileComma);
 
         // Zähle mit Header
         $countWithHeader = CSVDocumentParser::countRows($this->testFileComma, true);

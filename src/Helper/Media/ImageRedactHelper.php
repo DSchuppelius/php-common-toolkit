@@ -24,8 +24,8 @@ use Throwable;
  *
  * Koordinaten sind relativ (0 bis 1) zum aufgerichteten Bild, wie ein Browser
  * es zeigt; die EXIF-Drehung eines JPEG wird deshalb vorher angewandt. Braucht
- * ext-gd (WebP nur, wenn GD es kann), für die Drehung ext-exif — beides wird
- * zur Laufzeit geprüft.
+ * ext-gd (WebP nur, wenn GD es kann), für JPEG mit EXIF-Daten ext-exif — beides
+ * wird zur Laufzeit geprüft.
  */
 class ImageRedactHelper {
     public const SUPPORTED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -46,7 +46,7 @@ class ImageRedactHelper {
      *                            hinausragt, wird abgeschnitten, Einträge ohne vier Zahlen entfallen.
      * @param int $jpegQuality Qualität der neuen JPEG-Kodierung (0 bis 100).
      * @param int|null $maxPixels Größtes angenommenes Bild in Bildpunkten, geprüft vor dem Dekodieren; null = unbegrenzt.
-     * @return string|null Das neu kodierte Bild; null, wenn GD fehlt, das Format nicht unterstützt ist, das Bild zu groß ist oder es sich nicht lesen oder schreiben ließ.
+     * @return string|null Das neu kodierte Bild; null, wenn GD (oder für ein JPEG mit EXIF-Daten ext-exif) fehlt, das Format nicht unterstützt ist, das Bild zu groß ist oder es sich nicht lesen oder schreiben ließ.
      */
     public static function redact(string $bytes, string $mime, array $rects, int $jpegQuality = 92, ?int $maxPixels = self::DEFAULT_MAX_PIXELS): ?string {
         $mime = strtolower(trim($mime));
@@ -114,13 +114,13 @@ class ImageRedactHelper {
 
     /**
      * EXIF-Drehung anwenden, damit die Koordinaten zum gezeigten Bild passen.
-     * Ohne ext-exif oder EXIF bleibt das Bild, wie es ist; null, wenn die Datei
-     * zum Lesen der EXIF-Daten nicht angelegt werden konnte oder das Drehen
-     * scheiterte - sonst träfe die Schwärzung die falsche Stelle.
+     * Ohne EXIF bleibt das Bild, wie es ist; null, wenn es EXIF-Daten trägt und
+     * ext-exif fehlt, die Datei zum Lesen nicht angelegt werden konnte oder das
+     * Drehen scheiterte - sonst träfe die Schwärzung die falsche Stelle.
      */
     private static function orient(GdImage $image, string $bytes): ?GdImage {
         if (!function_exists('exif_read_data')) {
-            return $image;
+            return str_contains($bytes, "Exif\0") ? null : $image;
         }
         try {
             $exif = File::withTemp($bytes, static fn (string $path): array|false => @exif_read_data($path), 'redact-exif-', 'jpg');

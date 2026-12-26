@@ -85,24 +85,20 @@ class ZipFile extends HelperAbstract {
     }
 
     /**
-     * Erstellt eine ZIP-Datei aus mehreren Dateien.
+     * Erstellt eine ZIP-Datei aus mehreren Dateien. Ein vorhandenes Archiv am Ziel wird
+     * ersetzt, nicht ergänzt; scheitert der Aufbau, bleibt es unverändert.
      *
      * @param array<array-key, string|array<string, string>> $files Dateien als Array von Strings (Dateipfade) oder Arrays mit 'path' und optionalem 'archiveName'.
      * @param string $destination Zielpfad für das ZIP-Archiv.
-     * @return bool Erfolg oder Misserfolg.
-     * @throws Exception Falls das Archiv nicht erstellt werden kann.
+     * @return bool Immer true; ein Misserfolg ist eine Exception.
+     * @throws Exception Falls das Archiv nicht erstellt werden kann oder es keine der Dateien gibt.
      */
     public static function create(array $files, string $destination): bool {
         self::checkZipExtension();
 
         $destination = File::getRealPath($destination);
 
-        $zip = new ZipArchive;
-        if ($zip->open($destination, ZipArchive::CREATE) !== true) {
-            self::logErrorAndThrow(Exception::class, "Fehler beim Erstellen des ZIP-Archivs: $destination");
-        }
-
-        $addedCount = 0;
+        $sources = [];
         foreach ($files as $fileEntry) {
             // Unterstütze sowohl einfache Strings als auch Arrays mit path/archiveName
             if (is_array($fileEntry)) {
@@ -124,30 +120,58 @@ class ZipFile extends HelperAbstract {
                 continue;
             }
 
-            if (!$zip->addFile($filePath, $archiveName ?? basename($filePath))) {
-                self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen der Datei zum ZIP-Archiv: $filePath");
-            }
-            $addedCount++;
+            $sources[] = [$filePath, $archiveName ?? basename($filePath)];
         }
 
-        if (!$zip->close()) {
+        // Ohne Eintrag schriebe libzip keine Datei und meldete trotzdem Erfolg.
+        if ($sources === []) {
+            self::logErrorAndThrow(Exception::class, "Keine Datei für das ZIP-Archiv vorhanden: $destination");
+        }
+
+        // Nicht mit OVERWRITE: Das ersetzte auch eine Datei, die gar kein Archiv ist.
+        $zip = new ZipArchive;
+        if ($zip->open($destination, ZipArchive::CREATE) !== true) {
+            self::logErrorAndThrow(Exception::class, "Fehler beim Erstellen des ZIP-Archivs: $destination");
+        }
+        for ($index = $zip->numFiles - 1; $index >= 0; $index--) {
+            $zip->deleteIndex($index);
+        }
+        $zip->setArchiveComment('');
+
+        foreach ($sources as [$filePath, $archiveName]) {
+            if (!$zip->addFile($filePath, $archiveName)) {
+                // Ohne unchangeAll() schriebe close() bzw. der Destruktor ein Teilarchiv.
+                $zip->unchangeAll();
+                $zip->close();
+                self::logErrorAndThrow(Exception::class, "Fehler beim Hinzufügen der Datei zum ZIP-Archiv: $filePath");
+            }
+        }
+
+        // `@`: Eine nicht lesbare Quelle fällt erst hier auf; Frameworks machten aus der
+        // Warnung eine ErrorException vor der dokumentierten Exception.
+        if (!@$zip->close()) {
             self::logErrorAndThrow(Exception::class, "Fehler beim Abschließen des ZIP-Archivs: $destination");
         }
 
-        return self::logDebugAndReturn(true, "ZIP-Archiv erfolgreich erstellt: $destination ($addedCount Dateien)");
+        return self::logDebugAndReturn(true, "ZIP-Archiv erfolgreich erstellt: $destination (" . count($sources) . ' Dateien)');
     }
 
     /**
-     * Erstellt eine ZIP-Datei aus einem Verzeichnis.
+     * Erstellt eine ZIP-Datei aus einem Verzeichnis. Ein vorhandenes Archiv wird ersetzt
+     * wie bei {@see create()}; liegt es im Quellverzeichnis, gehört es nicht zum Inhalt.
+     *
+     * Symbolische Links werden ausgelassen; bei verlinkten Dateien steht eine Warnung im
+     * Protokoll. Sonst landete Inhalt von außerhalb im Archiv.
      *
      * @param string $sourceDir Das Quellverzeichnis.
      * @param string $destination Zielpfad für das ZIP-Archiv.
      * @param string|null $baseName Optionaler Basis-Ordnername im Archiv (null = kein Präfix).
-     * @return bool Erfolg oder Misserfolg.
+     * @param bool $followSymlinks Ob der Inhalt verlinkter Dateien und Verzeichnisse ins Archiv kommt (Standard: false).
+     * @return bool Immer true; ein Misserfolg ist eine Exception.
      * @throws FolderNotFoundException Falls das Quellverzeichnis nicht existiert.
-     * @throws Exception Falls das Archiv nicht erstellt werden kann.
+     * @throws Exception Falls das Archiv nicht erstellt werden kann oder das Verzeichnis keine Datei enthält.
      */
-    public static function createFromDirectory(string $sourceDir, string $destination, ?string $baseName = null): bool {
+    public static function createFromDirectory(string $sourceDir, string $destination, ?string $baseName = null, bool $followSymlinks = false): bool {
         $sourceDir = File::getRealPath($sourceDir);
 
         if (!Folder::exists($sourceDir)) {
@@ -155,9 +179,18 @@ class ZipFile extends HelperAbstract {
         }
 
         $files = [];
-        $foundFiles = Files::get($sourceDir, true);
+        $foundFiles = Files::get($sourceDir, true, followSymlinks: $followSymlinks);
+        $destination = File::getRealPath($destination);
 
         foreach ($foundFiles as $filePath) {
+            if ($filePath === $destination) {
+                continue;
+            }
+            if (!$followSymlinks && is_link($filePath)) {
+                self::logWarning("Symbolischer Link wird nicht archiviert: $filePath");
+                continue;
+            }
+
             // Berechne relativen Pfad zum Quellverzeichnis
             $relativePath = substr($filePath, strlen($sourceDir) + 1);
 
@@ -183,9 +216,9 @@ class ZipFile extends HelperAbstract {
      * ein Archiv aus wenigen Kilobyte, das sich zu Gigabyte entfaltet, füllt
      * sonst die Platte, bevor irgendeine Größenprüfung greift.
      *
-     * Geprüft wird gegen die deklarierte UND die tatsächliche Größe: der
-     * Header eines Archivs ist eine Behauptung des Absenders, keine Tatsache.
-     * Schlägt ein Limit an, bricht der Vorgang ab; bereits geschriebene
+     * Geprüft wird die deklarierte Größe. Der Header eines Archivs ist aber eine
+     * Behauptung des Absenders: Weicht der Inhalt in Größe oder Prüfsumme davon
+     * ab, gilt der Eintrag als nicht lesbar. Schlägt ein Limit an, bricht der Vorgang ab; bereits geschriebene
      * Dateien bleiben liegen — das Aufräumen des Zielordners gehört dem
      * Aufrufer, der ihn angelegt hat.
      *
@@ -350,20 +383,13 @@ class ZipFile extends HelperAbstract {
                 }
             }
 
-            // Datei extrahieren; `@`, weil neuere ext/zip-Versionen bei Lesefehlern
-            // warnen und Frameworks daraus eine ErrorException machen.
-            $content = @$zip->getFromIndex($i);
-            if ($content === false) {
+            // … und nur annehmen, was der Deklaration entspricht.
+            $content = self::readEntry($zip, $i);
+            if ($content === null) {
                 $zip->close();
                 self::rejectArchive(Exception::class, "Fehler beim Lesen von Eintrag $number", $file);
             }
-
-            // … und zusätzlich die tatsächliche Größe zählen.
             $totalBytes += strlen($content);
-            if ($maxBytes !== null && $totalBytes > $maxBytes) {
-                $zip->close();
-                self::throwLimitExceeded(DocumentLimitExceededException::KIND_BYTES, $maxBytes, "ZIP-Archiv überschreitet das Byte-Limit von $maxBytes Bytes (entpackt).", $totalBytes, basename($file));
-            }
 
             // Nicht über Folder/File: Deren Meldungen und debug-Zeilen nennen den Pfad.
             $targetFile = $targetDir . DIRECTORY_SEPARATOR . end($segments);
@@ -380,6 +406,26 @@ class ZipFile extends HelperAbstract {
         if ($deleteSourceFile) {
             File::delete($file);
         }
+    }
+
+    /**
+     * Inhalt eines Eintrags oder null, wenn er sich nicht lesen lässt oder nicht die
+     * Größe und Prüfsumme hat, die das Archiv angibt. getFromIndex() liest nur bis zur
+     * angegebenen Größe: Ist sie zu klein, käme der Inhalt ohne Meldung gekürzt an.
+     */
+    private static function readEntry(ZipArchive $zip, int $index): ?string {
+        // `@`: ext/zip warnt bei Lesefehlern, Frameworks machen daraus eine ErrorException.
+        $stat = $zip->statIndex($index);
+        $stream = $stat === false ? false : @$zip->getStreamIndex($index);
+        if ($stat === false || $stream === false) {
+            return null;
+        }
+
+        // Ein Byte mehr als angegeben genügt, um eine zu kleine Angabe zu erkennen.
+        $content = @stream_get_contents($stream, $stat['size'] + 1);
+        fclose($stream);
+
+        return $content !== false && strlen($content) === $stat['size'] && crc32($content) === $stat['crc'] ? $content : null;
     }
 
     /** Ein Verzeichnis endet auf einen Trenner, auch auf `\`, `/.` und `/..`. */
@@ -409,8 +455,8 @@ class ZipFile extends HelperAbstract {
      *
      * Optionale Limits deckeln Zip-Bomben: $maxEntries begrenzt die Anzahl
      * der Datei-Einträge, $maxBytes die entpackte Gesamtgröße in Bytes
-     * (geprüft gegen die deklarierte UND die tatsächliche Größe — Header
-     * können lügen).
+     * (geprüft an der deklarierten Größe; ein Eintrag, der davon abweicht,
+     * gilt als nicht lesbar).
      *
      * @param string $zipBinary Das ZIP-Archiv als Binärstring.
      * @param int|null $maxEntries Maximale Anzahl Datei-Einträge (null = unbegrenzt).
@@ -523,16 +569,12 @@ class ZipFile extends HelperAbstract {
                     }
                 }
 
-                $content = @$zip->getFromIndex($i);
-                if ($content === false) {
+                // … und nur annehmen, was der Deklaration entspricht.
+                $content = self::readEntry($zip, $i);
+                if ($content === null) {
                     self::rejectArchive(Exception::class, "Fehler beim Lesen von Eintrag $number", $document);
                 }
-
-                // … und zusätzlich die tatsächliche Größe zählen.
                 $totalBytes += strlen($content);
-                if ($maxBytes !== null && $totalBytes > $maxBytes) {
-                    self::throwLimitExceeded(DocumentLimitExceededException::KIND_BYTES, $maxBytes, "ZIP-Archiv überschreitet das Byte-Limit von $maxBytes Bytes (entpackt).", $totalBytes, $document);
-                }
 
                 $entries[$entryName] = $content;
             }

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c20ed898f5458d91ef7fd885a4a2cdae",
+    "content-hash": "50255c33ea6f8715b23c0edcfbd289c6",
     "packages": [
         {
             "name": "dschuppelius/php-config-toolkit",
@@ -2209,8 +2209,12 @@
     "platform": {
         "php": ">=8.2 <8.7",
         "ext-bcmath": "*",
+        "ext-ctype": "*",
         "ext-dom": "*",
+        "ext-iconv": "*",
         "ext-intl": "*",
+        "ext-mbstring": "*",
+        "ext-simplexml": "*",
         "ext-xmlreader": "*",
         "ext-zip": "*"
     },

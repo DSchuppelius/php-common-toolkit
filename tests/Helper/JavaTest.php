@@ -86,9 +86,7 @@ class JavaTest extends BaseTestCase {
 
         $configFile = __DIR__ . '/../test-configs/executables_config.json';
 
-        if (!file_exists($configFile)) {
-            $this->markTestSkipped('Testkonfigurationsdatei nicht vorhanden.');
-        }
+        $this->assertFileExists($configFile);
 
         // Reset ConfigLoader (Singleton) & ConfiguredHelperAbstract::$configLoader
         ConfigLoader::resetInstance();
