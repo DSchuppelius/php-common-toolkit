@@ -347,7 +347,8 @@ class Folder extends HelperAbstract implements FileSystemInterface {
      * @return bool True, wenn dieser Aufruf das Verzeichnis entfernt hat.
      */
     public static function tryDelete(string $directory): bool {
-        return @rmdir($directory);
+        // Ein NUL-Byte im Pfad ist ein ValueError, den `@` nicht unterdrückt.
+        return !str_contains($directory, "\0") && @rmdir($directory);
     }
 
     /**

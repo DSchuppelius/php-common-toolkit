@@ -11,7 +11,7 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\Data\StringHelper;
-use CommonToolkit\Helper\FileSystem\File;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Exceptions\FileSystem\FileNotFoundException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
@@ -1208,6 +1208,19 @@ class FileTest extends BaseTestCase {
         } finally {
             @unlink($claimed);
         }
+    }
+
+    public function test_try_methods_stay_silent_for_impossible_paths(): void {
+        foreach (['', "datei\0.txt"] as $path) {
+            $this->assertNull(File::tryRead($path));
+            $this->assertNull(File::trySize($path));
+            $this->assertNull(File::tryModifiedTime($path));
+            $this->assertFalse(File::tryDelete($path));
+            $this->assertFalse(File::tryRename($path, $this->testFile . '.neu'));
+            $this->assertFalse(File::tryRename($this->testFile, $path));
+            $this->assertFalse(Folder::tryDelete($path));
+        }
+        $this->assertFileExists($this->testFile);
     }
 
     public function test_append_with_lock_keeps_the_existing_content(): void {
