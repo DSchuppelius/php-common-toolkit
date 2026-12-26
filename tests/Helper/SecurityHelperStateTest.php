@@ -79,7 +79,7 @@ class SecurityHelperStateTest extends BaseTestCase {
 
         $this->assertTrue(SecurityHelper::validateCsrfToken($token, 'sitzung'));
         $this->assertTrue($this->isValidWithSecret($token, $this->readFile($this->csrfFile)));
-        $this->assertSame([$this->csrfFile], glob(sys_get_temp_dir() . '/csrf-secret-*'));
+        $this->assertSame([], $this->leftoverSecretFiles());
     }
 
     #[TestWith([0644])]
@@ -115,10 +115,23 @@ class SecurityHelperStateTest extends BaseTestCase {
             $token = SecurityHelper::generateCsrfToken('sitzung');
 
             $this->assertTrue(SecurityHelper::validateCsrfToken($token, 'sitzung'));
-            $this->assertSame([$this->csrfFile], glob(sys_get_temp_dir() . '/csrf-secret-*'));
+            $this->assertSame([], $this->leftoverSecretFiles());
         } finally {
             rmdir($this->csrfFile);
         }
+    }
+
+    /**
+     * Zwischendateien beim Anlegen des Geheimnisses. Die Schlüsseldateien
+     * anderer Installationen desselben Rechners (Name nach deren Pfad) zählen nicht.
+     *
+     * @return list<string>
+     */
+    private function leftoverSecretFiles(): array {
+        return array_values(array_filter(
+            glob(sys_get_temp_dir() . '/csrf-secret-*') ?: [],
+            static fn (string $file): bool => preg_match('/csrf-secret-[0-9a-f]{64}\.key$/D', $file) !== 1
+        ));
     }
 
     private function rateLimitFile(string $identifier): string {
