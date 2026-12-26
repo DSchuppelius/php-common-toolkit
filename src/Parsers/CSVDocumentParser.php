@@ -122,16 +122,19 @@ class CSVDocumentParser extends HelperAbstract {
      * @throws RuntimeException Bei Parsing-Fehlern
      */
     private static function parseString(string $csv, string $delimiter, string $enclosure, bool $hasHeader, ?string $encoding, bool $strict, bool $literalQuotes): Document {
-        $csv = trim($csv);
-        if ($csv === '') {
-            static::logErrorAndThrow(RuntimeException::class, 'Leere CSV-Zeichenkette');
-        }
-
         // Encoding-Konvertierung nach UTF-8 für internes Parsing
         $sourceEncoding = $encoding ?? TextDocumentAbstract::DEFAULT_ENCODING;
         if ($sourceEncoding !== TextDocumentAbstract::DEFAULT_ENCODING) {
             $csv = DataStringHelper::convertEncoding($csv, $sourceEncoding, TextDocumentAbstract::DEFAULT_ENCODING);
         }
+
+        $csv = DataStringHelper::stripBom($csv);
+        if (trim($csv) === '') {
+            static::logErrorAndThrow(RuntimeException::class, 'Leere CSV-Zeichenkette');
+        }
+        // Am Rand fallen nur Leerzeilen weg: Tabs sind bei Tab-Trennung leere Felder.
+        $blank = substr($csv, 0, strspn($csv, " \t\r\n"));
+        $csv = rtrim(substr($csv, strlen(rtrim($blank, " \t"))), "\r\n");
 
         $lines = StringHelper::splitCsvByLogicalLine($csv, $delimiter, $enclosure);
         if ($lines === []) {

@@ -15,13 +15,17 @@ namespace CommonToolkit\Entities\XML;
 use CommonToolkit\Contracts\Interfaces\XML\{XmlAttributeInterface, XmlElementInterface};
 use DOMDocument;
 use DOMElement;
+use DOMEntityReference;
 use DOMNode;
+use DOMText;
 
 /**
  * Repräsentiert ein XML-Element.
  *
  * Flexibles Value Object für XML-Elemente mit Namespace-Unterstützung,
- * Attributen und Kind-Elementen.
+ * Attributen und Kind-Elementen. Text zwischen Kind-Elementen
+ * („Text <b>fett</b> Rest“) steht in {@see getNodes()} und in der Ausgabe an
+ * seiner Stelle; Leerraum, der nur einrückt, wird nicht übernommen.
  */
 class Element implements XmlElementInterface {
     private string $name;
@@ -34,6 +38,9 @@ class Element implements XmlElementInterface {
 
     /** @var XmlElementInterface[] */
     private array $children = [];
+
+    /** @var list<XmlElementInterface|string>|null Mischinhalt in Dokumentreihenfolge; `null`, wenn Wert und Kind-Elemente alles sagen */
+    private ?array $nodes = null;
 
     /**
      * @param string $name Element-Name
@@ -121,6 +128,15 @@ class Element implements XmlElementInterface {
     }
 
     /**
+     * Texte und Kind-Elemente in Dokumentreihenfolge; ein eigener Wert steht vor den Kind-Elementen.
+     *
+     * @return list<XmlElementInterface|string>
+     */
+    public function getNodes(): array {
+        return $this->nodes ?? [...($this->value !== null && $this->value !== '' ? [$this->value] : []), ...array_values($this->children)];
+    }
+
+    /**
      * @return XmlElementInterface[]
      */
     public function getChildrenByName(string $name): array {
@@ -186,13 +202,14 @@ class Element implements XmlElementInterface {
         }
 
         // Textinhalt hinzufügen
-        if ($this->value !== null && empty($this->children)) {
+        if ($this->value !== null && empty($this->children) && $this->nodes === null) {
             $element->textContent = $this->value;
+            return $element;
         }
 
-        // Kind-Elemente hinzufügen
-        foreach ($this->children as $child) {
-            $element->appendChild($child->toDomNode($doc));
+        // Kind-Elemente und Text zwischen ihnen hinzufügen
+        foreach ($this->getNodes() as $node) {
+            $element->appendChild(is_string($node) ? $doc->createTextNode($node) : $node->toDomNode($doc));
         }
 
         return $element;
@@ -210,6 +227,8 @@ class Element implements XmlElementInterface {
 
     /**
      * Erstellt eine Kopie mit neuem Wert.
+     *
+     * Er ersetzt allen eigenen Text, auch den zwischen Kind-Elementen, und steht vor ihnen.
      */
     public function withValue(?string $value): self {
         return new self(
@@ -226,34 +245,16 @@ class Element implements XmlElementInterface {
      * Erstellt eine Kopie mit zusätzlichem Attribut.
      */
     public function withAttribute(XmlAttributeInterface $attribute): self {
-        $attributes = $this->attributes;
-        $attributes[] = $attribute;
-
-        return new self(
-            $this->name,
-            $this->value,
-            $this->namespaceUri,
-            $this->prefix,
-            $attributes,
-            $this->children
-        );
+        $clone = clone $this;
+        $clone->attributes[] = $attribute;
+        return $clone;
     }
 
     /**
      * Erstellt eine Kopie mit zusätzlichem Kind-Element.
      */
     public function withChild(XmlElementInterface $child): self {
-        $children = $this->children;
-        $children[] = $child;
-
-        return new self(
-            $this->name,
-            $this->value,
-            $this->namespaceUri,
-            $this->prefix,
-            $this->attributes,
-            $children
-        );
+        return $this->withChildren([$child]);
     }
 
     /**
@@ -262,28 +263,22 @@ class Element implements XmlElementInterface {
      * @param XmlElementInterface[] $children
      */
     public function withChildren(array $children): self {
-        return new self(
-            $this->name,
-            $this->value,
-            $this->namespaceUri,
-            $this->prefix,
-            $this->attributes,
-            array_merge($this->children, $children)
-        );
+        $clone = clone $this;
+        $clone->children = array_merge($this->children, $children);
+        if ($this->nodes !== null) {
+            $clone->nodes = array_merge($this->nodes, array_values($children));
+        }
+        return $clone;
     }
 
     /**
      * Erstellt eine Kopie mit Namespace.
      */
     public function withNamespace(string $namespaceUri, ?string $prefix = null): self {
-        return new self(
-            $this->name,
-            $this->value,
-            $namespaceUri,
-            $prefix,
-            $this->attributes,
-            $this->children
-        );
+        $clone = clone $this;
+        $clone->namespaceUri = $namespaceUri;
+        $clone->prefix = $prefix;
+        return $clone;
     }
 
     // ===== Factory-Methoden =====
@@ -292,6 +287,11 @@ class Element implements XmlElementInterface {
      * Erstellt ein Element aus einem DOMElement.
      */
     public static function fromDomElement(DOMElement $domElement): self {
+        return self::fromDom($domElement, false);
+    }
+
+    /** @param bool $mixed In Mischinhalt zählt jeder Leerraum, auch der in Kind-Elementen */
+    private static function fromDom(DOMElement $domElement, bool $mixed): self {
         $attributes = [];
         if ($domElement->hasAttributes()) {
             foreach ($domElement->attributes as $attr) {
@@ -299,31 +299,59 @@ class Element implements XmlElementInterface {
             }
         }
 
-        $children = [];
-        $textContent = null;
-        $hasChildElements = false;
+        $hasChildElements = $domElement->firstElementChild !== null;
+        foreach ($domElement->childNodes as $childNode) {
+            $mixed = $mixed || ($hasChildElements && self::isText($childNode) && trim($childNode->textContent) !== '');
+        }
 
+        $nodes = [];
         foreach ($domElement->childNodes as $childNode) {
             if ($childNode instanceof DOMElement) {
-                $hasChildElements = true;
-                $children[] = self::fromDomElement($childNode);
+                $nodes[] = self::fromDom($childNode, $mixed);
+            } elseif ($mixed && self::isText($childNode)) {
+                $nodes[] = $childNode->textContent;
             }
         }
 
         // Nur direkten Textinhalt nehmen, wenn keine Kind-Elemente vorhanden
-        if (!$hasChildElements) {
-            $text = trim($domElement->textContent);
-            $textContent = $text !== '' ? $text : null;
-        }
+        $text = $hasChildElements ? '' : trim($domElement->textContent);
 
-        return new self(
+        $element = new self(
             $domElement->localName ?? '',
-            $textContent,
+            $text !== '' ? $text : null,
             $domElement->namespaceURI ?: null,
             $domElement->prefix ?: null,
             $attributes,
-            $children
+            self::elementsOf($nodes)
         );
+        $element->nodes = $mixed ? $nodes : null;
+
+        return $element;
+    }
+
+    private static function isText(DOMNode $node): bool {
+        return $node instanceof DOMText || $node instanceof DOMEntityReference;
+    }
+
+    /**
+     * @param list<XmlElementInterface|string> $nodes
+     * @return list<XmlElementInterface>
+     */
+    private static function elementsOf(array $nodes): array {
+        return array_values(array_filter($nodes, static fn (XmlElementInterface|string $node): bool => $node instanceof XmlElementInterface));
+    }
+
+    /**
+     * Erstellt ein Element mit Mischinhalt: Texte und Kind-Elemente in Dokumentreihenfolge.
+     *
+     * @param list<XmlElementInterface|string> $nodes
+     * @param XmlAttributeInterface[] $attributes
+     */
+    public static function withNodes(string $name, array $nodes, ?string $namespaceUri = null, ?string $prefix = null, array $attributes = []): self {
+        $element = new self($name, null, $namespaceUri, $prefix, $attributes, self::elementsOf($nodes));
+        $element->nodes = $nodes;
+
+        return $element;
     }
 
     /**
@@ -366,16 +394,21 @@ class Element implements XmlElementInterface {
     }
 
     /**
-     * Gibt den Textinhalt aller Kind-Elemente konkateniert zurück.
+     * Gibt den Text des Elements und aller Kind-Elemente konkateniert zurück.
      */
     public function getTextContent(): string {
-        if (empty($this->children)) {
-            return $this->value ?? '';
-        }
+        return empty($this->children) ? $this->value ?? $this->fullText() : $this->fullText();
+    }
 
+    /** Wie {@see getTextContent()}, mit dem Leerraum am Rand, der in Mischinhalt Wörter trennt. */
+    private function fullText(): string {
         $text = '';
-        foreach ($this->children as $child) {
-            $text .= $child->getTextContent();
+        foreach ($this->getNodes() as $node) {
+            $text .= match (true) {
+                is_string($node) => $node,
+                $node instanceof self => $node->fullText(),
+                default => $node->getTextContent(),
+            };
         }
         return $text;
     }

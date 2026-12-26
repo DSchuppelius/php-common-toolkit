@@ -228,6 +228,7 @@ class EmlMessageParserTest extends BaseTestCase {
             'ISO' => ['2026-11-03T10:15:30+01:00', '2026-11-03 09:15:30'],
             'relativ' => ['tomorrow', null],
             'unlesbar' => ['kein Datum 12:00', null],
+            'mit NUL-Byte' => ["Mon, 1 Jun 2026 10:00:\x0000 +0200", null],
             'leer' => ['', null],
         ];
     }

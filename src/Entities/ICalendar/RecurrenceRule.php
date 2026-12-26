@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace CommonToolkit\Entities\ICalendar;
 
+use CommonToolkit\Helper\Data\StringHelper;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -19,11 +20,38 @@ use InvalidArgumentException;
 /**
  * RRULE (RFC 5545 §3.3.10) for the frequencies DAILY, WEEKLY, MONTHLY and
  * YEARLY with INTERVAL, COUNT, UNTIL, BYDAY (with ordinals), BYMONTHDAY,
- * BYMONTH, BYSETPOS and WKST. Occurrences keep the wall-clock time of DTSTART
- * across daylight-saving changes. Sub-daily frequencies are not supported.
+ * BYMONTH, BYSETPOS and WKST, and with one time of day (BYHOUR, BYMINUTE,
+ * BYSECOND). Occurrences keep the wall-clock time of DTSTART across
+ * daylight-saving changes.
+ *
+ * Everything else would give wrong dates and is rejected: sub-daily
+ * frequencies, BYWEEKNO, BYYEARDAY, several times a day, other calendars
+ * (RSCALE), unknown parts and values that cannot be read. Only parts named
+ * `X-…` are skipped.
  */
 final class RecurrenceRule {
     private const WEEKDAYS = ['MO' => 1, 'TU' => 2, 'WE' => 3, 'TH' => 4, 'FR' => 5, 'SA' => 6, 'SU' => 7];
+
+    /** Known parts and the values each entry may have; an unknown one is rejected. */
+    private const PARTS = [
+        'FREQ' => 'DAILY|WEEKLY|MONTHLY|YEARLY',
+        'INTERVAL' => '\d+',
+        'COUNT' => '\d+',
+        'UNTIL' => '\d{8}(?:T\d{6}Z?)?',
+        'BYDAY' => '(?:[+-]?\d{1,2})?(?:MO|TU|WE|TH|FR|SA|SU)',
+        'BYMONTHDAY' => '[+-]?\d{1,2}',
+        'BYMONTH' => '\d{1,2}',
+        'BYSETPOS' => '[+-]?\d+',
+        'BYHOUR' => '[01]?\d|2[0-3]',
+        'BYMINUTE' => '[0-5]?\d',
+        'BYSECOND' => '[0-5]?\d',
+        'WKST' => 'MO|TU|WE|TH|FR|SA|SU',
+        // RFC 7529: the defaults, written out.
+        'RSCALE' => 'GREGORIAN',
+        'SKIP' => 'OMIT',
+    ];
+
+    private const LISTS = ['BYDAY', 'BYMONTHDAY', 'BYMONTH', 'BYSETPOS'];
 
     /**
      * Zeiträume ohne Termin je Aufruf, als Schutz vor Regeln, die nie treffen.
@@ -42,6 +70,7 @@ final class RecurrenceRule {
      * @param list<int>                   $byMonthDay
      * @param list<int>                   $byMonth
      * @param list<int>                   $bySetPos
+     * @param array{0: ?int, 1: ?int, 2: ?int} $time hour, minute, second; null = as in DTSTART
      */
     private function __construct(
         private readonly string $frequency,
@@ -53,11 +82,12 @@ final class RecurrenceRule {
         private readonly array $byMonthDay,
         private readonly array $byMonth,
         private readonly array $bySetPos,
+        private readonly array $time,
         private readonly int $weekStart,
         private readonly string $raw,
     ) {}
 
-    /** @throws InvalidArgumentException for unsupported frequencies */
+    /** @throws InvalidArgumentException for rules that cannot be resolved (see class) */
     public static function fromString(string $rule): self {
         $parts = [];
         foreach (explode(';', trim(preg_replace('/^RRULE:/i', '', trim($rule)) ?? '')) as $pair) {
@@ -66,36 +96,57 @@ final class RecurrenceRule {
                 $parts[strtoupper(trim($key))] = strtoupper(trim($value));
             }
         }
-        $frequency = $parts['FREQ'] ?? '';
-        if (!in_array($frequency, ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)) {
-            throw new InvalidArgumentException("Unsupported recurrence frequency: '{$frequency}'");
-        }
-        $byDay = [];
-        foreach (self::list($parts['BYDAY'] ?? '') as $day) {
-            if (preg_match('/^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/', $day, $m) === 1) {
-                $byDay[] = [(int) $m[1], self::WEEKDAYS[$m[2]]];
+        self::check(isset($parts['FREQ']), 'FREQ is missing');
+        $lists = [];
+        foreach ($parts as $key => $value) {
+            if (str_starts_with($key, 'X-')) {
+                continue;
             }
+            $pattern = self::PARTS[$key] ?? null;
+            $lists[$key] = self::list($value);
+            self::check($pattern !== null && preg_grep("/^(?:{$pattern})$/D", $lists[$key], PREG_GREP_INVERT) === [], "{$key}={$value}");
+            self::check(count($lists[$key]) === 1 || in_array($key, self::LISTS, true), "{$key}={$value}");
         }
-        $until = null;
-        $m = [];
-        if (isset($parts['UNTIL']) && preg_match('/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/', $parts['UNTIL'], $m) === 1) {
-            $time = ($m[4] ?? '') !== '' ? sprintf('%s:%s:%s', $m[4], $m[5] ?? '00', $m[6] ?? '00') : '23:59:59';
-            $until = new DateTimeImmutable("{$m[1]}-{$m[2]}-{$m[3]} {$time}", new DateTimeZone('UTC'));
+        // RFC 5545 forbids the pair, and no reading of it is obvious.
+        self::check($parts['FREQ'] !== 'WEEKLY' || ($lists['BYMONTHDAY'] ?? []) === [], 'FREQ=WEEKLY with BYMONTHDAY');
+
+        $byDay = [];
+        foreach ($lists['BYDAY'] ?? [] as $day) {
+            $byDay[] = [(int) substr($day, 0, -2), self::WEEKDAYS[substr($day, -2)]];
         }
 
         return new self(
-            frequency: $frequency,
+            frequency: $parts['FREQ'],
             interval: min(self::MAX_INTERVAL, max(1, (int) ($parts['INTERVAL'] ?? 1))),
             count: isset($parts['COUNT']) ? max(0, (int) $parts['COUNT']) : null,
-            until: $until,
-            untilIsLocal: ($m[7] ?? '') === '',
+            until: self::until($parts['UNTIL'] ?? ''),
+            untilIsLocal: !str_ends_with($parts['UNTIL'] ?? '', 'Z'),
             byDay: $byDay,
-            byMonthDay: array_map('intval', self::list($parts['BYMONTHDAY'] ?? '')),
-            byMonth: array_map('intval', self::list($parts['BYMONTH'] ?? '')),
-            bySetPos: array_map('intval', self::list($parts['BYSETPOS'] ?? '')),
+            byMonthDay: self::integers($lists['BYMONTHDAY'] ?? []),
+            byMonth: self::integers($lists['BYMONTH'] ?? []),
+            bySetPos: self::integers($lists['BYSETPOS'] ?? []),
+            time: array_map(static fn (string $key): ?int => isset($lists[$key]) ? (int) $lists[$key][0] : null, ['BYHOUR', 'BYMINUTE', 'BYSECOND']),
             weekStart: self::WEEKDAYS[$parts['WKST'] ?? 'MO'] ?? 1,
             raw: trim($rule),
         );
+    }
+
+    /** @throws InvalidArgumentException */
+    private static function check(bool $supported, string $part): void {
+        if (!$supported) {
+            throw new InvalidArgumentException('Unsupported recurrence rule: ' . StringHelper::truncate($part, 60));
+        }
+    }
+
+    /** A date alone lasts until its end; an impossible one would move into the next month. */
+    private static function until(string $value): ?DateTimeImmutable {
+        if ($value === '') {
+            return null;
+        }
+        $until = date_create_immutable(rtrim($value, 'Z') . (strlen($value) === 8 ? 'T235959' : ''), new DateTimeZone('UTC'));
+        self::check($until !== false && checkdate((int) substr($value, 4, 2), (int) substr($value, 6, 2), (int) substr($value, 0, 4)), "UNTIL={$value}");
+
+        return $until ?: null;
     }
 
     public function getFrequency(): string {
@@ -206,7 +257,7 @@ final class RecurrenceRule {
         };
     }
 
-    /** @return list<DateTimeImmutable> sorted candidates of one period with the DTSTART time */
+    /** @return list<DateTimeImmutable> sorted candidates of one period with the time of the rule or of DTSTART */
     private function candidates(DateTimeImmutable $period, DateTimeImmutable $start): array {
         $days = match ($this->frequency) {
             'DAILY' => [$period],
@@ -224,7 +275,7 @@ final class RecurrenceRule {
         $days = array_values($unique);
         usort($days, static fn (DateTimeImmutable $a, DateTimeImmutable $b): int => $a <=> $b);
         $days = $this->applySetPos($days);
-        $time = [(int) $start->format('H'), (int) $start->format('i'), (int) $start->format('s')];
+        $time = [$this->time[0] ?? (int) $start->format('H'), $this->time[1] ?? (int) $start->format('i'), $this->time[2] ?? (int) $start->format('s')];
 
         return array_map(static fn (DateTimeImmutable $d): DateTimeImmutable => $d->setTime(...$time), $days);
     }
@@ -242,21 +293,10 @@ final class RecurrenceRule {
 
     /** @return list<DateTimeImmutable> */
     private function monthDays(DateTimeImmutable $month, DateTimeImmutable $start): array {
+        if ($this->byMonthDay !== [] || $this->byDay !== []) {
+            return $this->daysInRange($month, $month->modify('last day of this month'));
+        }
         $length = (int) $month->format('t');
-        if ($this->byMonthDay !== []) {
-            $days = [];
-            foreach ($this->byMonthDay as $day) {
-                $day = $day < 0 ? $length + $day + 1 : $day;
-                if ($day >= 1 && $day <= $length) {
-                    $days[] = $month->setDate((int) $month->format('Y'), (int) $month->format('n'), $day);
-                }
-            }
-
-            return $days;
-        }
-        if ($this->byDay !== []) {
-            return $this->weekdaysInRange($month, $month->modify('last day of this month'));
-        }
         $day = (int) $start->format('j');
 
         return $day <= $length ? [$month->setDate((int) $month->format('Y'), (int) $month->format('n'), $day)] : [];
@@ -264,11 +304,48 @@ final class RecurrenceRule {
 
     /** @return list<DateTimeImmutable> */
     private function yearDays(DateTimeImmutable $year, DateTimeImmutable $start): array {
+        if ($this->byMonth === [] && ($this->byMonthDay !== [] || $this->byDay !== [])) {
+            return $this->daysInRange($year, $year->setDate((int) $year->format('Y'), 12, 31));
+        }
         $months = $this->byMonth !== [] ? $this->byMonth : [(int) $start->format('n')];
         $days = [];
         foreach ($months as $month) {
             $first = $year->setDate((int) $year->format('Y'), $month, 1);
             array_push($days, ...$this->monthDays($first, $start));
+        }
+
+        return $days;
+    }
+
+    /**
+     * Days that BYMONTHDAY and BYDAY select between the first day of a month
+     * and the last day of the same or a later month. With both, a day has to
+     * meet both ("Friday the 13th").
+     *
+     * @return list<DateTimeImmutable>
+     */
+    private function daysInRange(DateTimeImmutable $from, DateTimeImmutable $to): array {
+        $weekdays = $this->weekdaysInRange($from, $to);
+        if ($this->byMonthDay === []) {
+            return $weekdays;
+        }
+        $allowed = [];
+        foreach ($weekdays as $day) {
+            $allowed[$day->format('Y-m-d')] = true;
+        }
+        $days = [];
+        for ($month = $from; $month <= $to; $month = $month->modify('+1 month')) {
+            $length = (int) $month->format('t');
+            foreach ($this->byMonthDay as $number) {
+                $number = $number < 0 ? $length + $number + 1 : $number;
+                if ($number < 1 || $number > $length) {
+                    continue;
+                }
+                $day = $month->setDate((int) $month->format('Y'), (int) $month->format('n'), $number);
+                if ($this->byDay === [] || isset($allowed[$day->format('Y-m-d')])) {
+                    $days[] = $day;
+                }
+            }
         }
 
         return $days;
@@ -282,11 +359,16 @@ final class RecurrenceRule {
      */
     private function weekdaysInRange(DateTimeImmutable $from, DateTimeImmutable $to): array {
         $days = [];
+        $found = [];
         foreach ($this->byDay as [$ordinal, $weekday]) {
-            $matches = [];
-            for ($day = $from->modify('+' . (($weekday - (int) $from->format('N') + 7) % 7) . ' days'); $day <= $to; $day = $day->modify('+7 days')) {
-                $matches[] = $day;
+            // Once per weekday: the list may name hundreds of ordinals.
+            if (!isset($found[$weekday])) {
+                $found[$weekday] = [];
+                for ($day = $from->modify('+' . (($weekday - (int) $from->format('N') + 7) % 7) . ' days'); $day <= $to; $day = $day->modify('+7 days')) {
+                    $found[$weekday][] = $day;
+                }
             }
+            $matches = $found[$weekday];
             if ($ordinal === 0) {
                 array_push($days, ...$matches);
             } else {
@@ -336,6 +418,14 @@ final class RecurrenceRule {
         usort($selected, static fn (DateTimeImmutable $a, DateTimeImmutable $b): int => $a <=> $b);
 
         return array_values(array_unique($selected, SORT_REGULAR));
+    }
+
+    /**
+     * @param list<string> $values
+     * @return list<int>
+     */
+    private static function integers(array $values): array {
+        return array_values(array_unique(array_map('intval', $values)));
     }
 
     /** @return list<string> */

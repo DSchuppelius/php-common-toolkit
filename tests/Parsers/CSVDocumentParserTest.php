@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Tests\Parsers;
 
+use CommonToolkit\Contracts\Interfaces\CSV\FieldInterface;
 use CommonToolkit\Entities\CSV\{DataLine, HeaderLine};
 use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Helper\FileSystem\File;
@@ -413,6 +414,37 @@ class CSVDocumentParserTest extends BaseTestCase {
     }
 
     // ===== Streaming-Tests für große CSV-Dateien =====
+
+    /** @return array<string, array{string, string, ?string, list<string>, list<list<string>>}> */
+    public static function edges(): array {
+        return [
+            'leere Felder am Ende bei Tab-Trennung' => ["a\tb\tc\n1\t2\t3\n4\t\t\n", "\t", null, ['a', 'b', 'c'], [['1', '2', '3'], ['4', '', '']]],
+            'leeres Feld am Anfang bei Tab-Trennung' => ["\n \r\n\tb\n1\t2\n\n", "\t", null, ['', 'b'], [['1', '2']]],
+            'BOM' => ["\xEF\xBB\xBFName;X\n1;2", ';', null, ['Name', 'X'], [['1', '2']]],
+            'BOM vor Leerzeile' => ["\xEF\xBB\xBF\r\nName;X\r\n1;2\r\n", ';', null, ['Name', 'X'], [['1', '2']]],
+            'UTF-16 mit BOM' => ["\xFF\xFE" . mb_convert_encoding("Näme;X\n1;2\n", 'UTF-16LE', 'UTF-8'), ';', 'UTF-16LE', ['Näme', 'X'], [['1', '2']]],
+        ];
+    }
+
+    /**
+     * @param list<string> $header
+     * @param list<list<string>> $rows
+     */
+    #[DataProvider('edges')]
+    public function test_edges_of_a_string_are_read_like_those_of_a_file(string $csv, string $delimiter, ?string $encoding, array $header, array $rows): void {
+        $values = static fn (HeaderLine|DataLine|null $line): array => array_map(static fn (FieldInterface $field): string => $field->getDecodedValue(), $line?->getFields() ?? []);
+
+        foreach ([CSVDocumentParser::fromString(...), CSVDocumentParser::fromStringWithLiteralQuotes(...)] as $read) {
+            $document = $read($csv, $delimiter, '"', true, $encoding);
+            $this->assertSame($header, $values($document->getHeader()));
+            $this->assertSame($rows, array_map($values, $document->getRows()));
+        }
+    }
+
+    public function test_a_bom_alone_is_empty(): void {
+        $this->expectException(RuntimeException::class);
+        CSVDocumentParser::fromString("\xEF\xBB\xBF\r\n");
+    }
 
     public function test_stream_rows(): void {
         if (!file_exists($this->testFileComma)) {

@@ -40,6 +40,12 @@ class Document extends TextDocumentAbstract {
      */
     protected bool $exportWithHeader = true;
 
+    /** Ob der CSV-Export Formeln entschärft; aus, weil ein Apostroph den Wert für Programme ändert. */
+    protected bool $guardFormulaInjection = false;
+
+    /** @var list<string>|null Eigene Präfixliste zum Entschärfen */
+    protected ?array $formulaPrefixes = null;
+
     /**
      * Vom Parser gemeldete Zeilen, die im toleranten Modus (strict=false) aufgefüllt
      * oder gekürzt wurden: Quell-Zeilennummer (1-basiert, inkl. Header) => ursprüngliche Feldzahl.
@@ -235,6 +241,35 @@ class Document extends TextDocumentAbstract {
      */
     public function setExportWithHeader(bool $exportWithHeader): void {
         $this->exportWithHeader = $exportWithHeader;
+    }
+
+    /**
+     * Gibt zurück, ob der Export Werte entschärft, die ein Tabellenprogramm als Formel ausführt.
+     */
+    public function getGuardFormulaInjection(): bool {
+        return $this->guardFormulaInjection;
+    }
+
+    /**
+     * @return list<string>|null Eigene Präfixliste, null = Vorgabe des StringHelper
+     */
+    public function getFormulaPrefixes(): ?array {
+        return $this->formulaPrefixes;
+    }
+
+    /**
+     * Setzt, ob der Export Formeln entschärft (CWE-1236): Beginnt ein Wert mit einem der
+     * Präfixe, steht ein Apostroph davor. Empfohlen für Dateien mit fremden Texten, die
+     * Menschen in Excel öffnen; nicht für Dateien, die ein Programm einliest.
+     *
+     * Die Vorgabe trifft auch Vorzeichen (`-5,00`, `+49 …`); stehen Beträge als Text im
+     * Dokument, eine Liste ohne `-` und `+` angeben.
+     *
+     * @param list<string>|null $prefixes Eigene Präfixliste (null = StringHelper::FORMULA_PREFIXES)
+     */
+    public function setGuardFormulaInjection(bool $guardFormulaInjection, ?array $prefixes = null): void {
+        $this->guardFormulaInjection = $guardFormulaInjection;
+        $this->formulaPrefixes = $prefixes;
     }
 
     /**

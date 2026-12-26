@@ -17,6 +17,7 @@ use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Parsers\ICalendarParser;
 use DateTimeImmutable;
 use DateTimeZone;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Contracts\BaseTestCase;
@@ -114,6 +115,86 @@ class ICalendarParserTest extends BaseTestCase {
         $this->assertSame(['2026-01-30', '2026-03-30', '2026-04-30'], $fmt(RecurrenceRule::fromString('FREQ=MONTHLY;BYMONTHDAY=30;UNTIL=20260501T000000Z')->occurrences($start, $end)));
         $this->assertSame(['2026-01-30', '2026-05-10'], $fmt(RecurrenceRule::fromString('FREQ=YEARLY;BYMONTH=5;BYDAY=2SU')->occurrences($start, $end)));
         $this->assertSame(['2026-01-30', '2026-02-02', '2026-02-04'], $fmt(RecurrenceRule::fromString('FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3')->occurrences($start, $end)));
+    }
+
+    /** @return array<string, array{string, string, list<string>}> */
+    public static function combinedRules(): array {
+        return [
+            'Freitag der 13.' => ['2026-02-13', 'FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13;COUNT=4', ['2026-02-13', '2026-03-13', '2026-11-13', '2027-08-13']],
+            'erster Samstag ab dem 7.' => ['2026-01-10', 'FREQ=MONTHLY;BYDAY=SA;BYMONTHDAY=7,8,9,10,11,12,13;COUNT=3', ['2026-01-10', '2026-02-07', '2026-03-07']],
+            'US-Wahltag' => ['2024-11-05', 'FREQ=YEARLY;INTERVAL=4;BYMONTH=11;BYDAY=TU;BYMONTHDAY=2,3,4,5,6,7,8;COUNT=3', ['2024-11-05', '2028-11-07', '2032-11-02']],
+            'Freitag der 13., jährlich' => ['2026-02-13', 'FREQ=YEARLY;BYDAY=FR;BYMONTHDAY=13;COUNT=4', ['2026-02-13', '2026-03-13', '2026-11-13', '2027-08-13']],
+            '20. Montag im Jahr' => ['2026-05-18', 'FREQ=YEARLY;BYDAY=20MO;COUNT=3', ['2026-05-18', '2027-05-17', '2028-05-15']],
+            'letzter Sonntag im Jahr' => ['2026-12-27', 'FREQ=YEARLY;BYDAY=-1SU;COUNT=2', ['2026-12-27', '2027-12-26']],
+            'jeder Donnerstag im Jahr' => ['2026-12-17', 'FREQ=YEARLY;BYDAY=TH;COUNT=4', ['2026-12-17', '2026-12-24', '2026-12-31', '2027-01-07']],
+            'Monatsletzter, jährlich' => ['2026-11-30', 'FREQ=YEARLY;BYMONTHDAY=-1;COUNT=3', ['2026-11-30', '2026-12-31', '2027-01-31']],
+        ];
+    }
+
+    /** @param list<string> $expected */
+    #[DataProvider('combinedRules')]
+    public function test_combined_parts_follow_the_standard(string $start, string $rule, array $expected): void {
+        $dates = RecurrenceRule::fromString($rule)->occurrences(new DateTimeImmutable($start . ' 09:00', $this->berlin), new DateTimeImmutable('2040-01-01', $this->berlin));
+
+        $this->assertSame($expected, array_map(static fn (DateTimeImmutable $d): string => $d->format('Y-m-d'), $dates));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function unsupportedRules(): array {
+        return [
+            'Kalenderwoche' => ['FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO'],
+            'Tag im Jahr' => ['FREQ=YEARLY;BYYEARDAY=100'],
+            'mehrere Uhrzeiten' => ['FREQ=DAILY;BYHOUR=9,15'],
+            'unbekannter Teil' => ['FREQ=DAILY;BYEASTER=0'],
+            'Monatstag in Wochenregel' => ['FREQ=WEEKLY;BYMONTHDAY=13'],
+            'unlesbarer Wochentag' => ['FREQ=WEEKLY;BYDAY=MO,DI'],
+            'unlesbarer Monatstag' => ['FREQ=MONTHLY;BYMONTHDAY=erster'],
+            'unlesbares Ende' => ['FREQ=DAILY;UNTIL=2026-12-31'],
+            'leeres Ende' => ['FREQ=DAILY;UNTIL='],
+            'ohne Frequenz' => ['BYDAY=MO'],
+            'untertägig' => ['FREQ=HOURLY'],
+            'unmögliches Ende' => ['FREQ=DAILY;UNTIL=20260230'],
+            'unmögliche Uhrzeit des Endes' => ['FREQ=DAILY;UNTIL=20260228T250000Z'],
+            'unlesbare Anzahl' => ['FREQ=DAILY;COUNT=drei'],
+            'anderer Kalender' => ['FREQ=YEARLY;RSCALE=CHINESE'],
+            'Schaltmonat' => ['FREQ=YEARLY;BYMONTH=5L'],
+        ];
+    }
+
+    #[DataProvider('unsupportedRules')]
+    public function test_rules_that_cannot_be_resolved_are_rejected(string $rule): void {
+        $this->expectException(InvalidArgumentException::class);
+        RecurrenceRule::fromString($rule);
+    }
+
+    public function test_parts_without_effect_are_accepted(): void {
+        $start = new DateTimeImmutable('2026-06-01 09:00', $this->berlin);
+        $rule = RecurrenceRule::fromString('RRULE:FREQ=DAILY;RSCALE=GREGORIAN;SKIP=OMIT;WKST=SU;BYDAY=;X-HINWEIS=1;BYHOUR=9;BYMINUTE=30;BYSECOND=0;COUNT=2;');
+
+        // DTSTART zählt mit, auch wenn die Regel eine andere Uhrzeit nennt.
+        $this->assertSame(['2026-06-01 09:00', '2026-06-01 09:30'], array_map(static fn (DateTimeImmutable $d): string => $d->format('Y-m-d H:i'), $rule->occurrences($start, $start->modify('+1 year'))));
+    }
+
+    /** Ganztägige Termine haben keine Uhrzeit: BYHOUR ist dort zu übergehen (RFC 5545 §3.3.10). */
+    public function test_times_in_the_rule_of_an_all_day_event_are_ignored(): void {
+        $event = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;VALUE=DATE:20260601\r\nRRULE:FREQ=DAILY;BYHOUR=9,15;BYMINUTE=0;COUNT=2\r\nEND:VEVENT\r\n";
+
+        $this->assertSame(['2026-06-01 00:00', '2026-06-02 00:00'], $this->expand($event, '2026-05-01', '2026-07-01'));
+    }
+
+    public function test_a_rejected_rule_leaves_the_dates_the_file_names(): void {
+        $series = "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20260511T090000\r\nRRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO\r\nEND:VEVENT\r\n";
+        $override = "BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;TZID=Europe/Berlin:20270517T090000\r\nDTSTART;TZID=Europe/Berlin:20270518T100000\r\nEND:VEVENT\r\n";
+
+        $this->assertSame(['2026-05-11 09:00', '2027-05-18 10:00'], $this->expand($series . $override, '2026-01-01', '2028-01-01'));
+    }
+
+    public function test_impossible_dates_do_not_roll_over(): void {
+        $event = ICalendarParser::fromString($this->ics("BEGIN:VEVENT\r\nUID:a\r\nDTSTART;VALUE=DATE:20260230\r\nDTEND:20260231T100000Z\r\nEXDATE:20260229T100000Z,20280229T100000Z\r\nEND:VEVENT\r\n"))->getEvents()[0];
+
+        $this->assertNull($event->getStart($this->berlin));
+        $this->assertNull($event->getEnd($this->berlin));
+        $this->assertSame(['2028-02-29'], array_map(static fn (DateTimeImmutable $d): string => $d->format('Y-m-d'), $event->getExceptionDates($this->berlin)));
     }
 
     /** @return list<string> */

@@ -17,6 +17,7 @@ use CommonToolkit\Entities\CSV\{ColumnWidthConfig, DataLine, Document, HeaderLin
 use CommonToolkit\Helper\Data\CSV\StringHelper as CsvStringHelper;
 use CommonToolkit\Helper\Data\StringHelper;
 use CommonToolkit\Helper\FileSystem\File;
+use InvalidArgumentException;
 
 /**
  * Generator für CSV-Dokumente.
@@ -44,7 +45,11 @@ class CSVGenerator extends HelperAbstract {
      *                           bedingtes Quoting + Verdopplung eingebetteter Enclosures.
      *                           false = bisheriges round-trip-Verhalten (reproduziert das beim
      *                           Parsen erkannte Quoting; für format-exakte Wiedergabe).
+     * @param bool|null $guardFormulaInjection Ob Formeln entschärft werden (CWE-1236). Wenn null, gilt
+     *                           {@see Document::setGuardFormulaInjection()}. Nur mit $encodeValues.
+     * @param list<string>|null $formulaPrefixes Eigene Präfixliste. Wenn null, gilt die des Dokuments.
      * @return string Der generierte CSV-String
+     * @throws InvalidArgumentException Wenn entschärft werden soll, die Werte aber unverändert wiedergegeben werden
      */
     public function generate(
         Document $document,
@@ -53,8 +58,17 @@ class CSVGenerator extends HelperAbstract {
         ?int $enclosureRepeat = null,
         ?string $targetEncoding = null,
         bool $includeHeader = true,
-        bool $encodeValues = true
+        bool $encodeValues = true,
+        ?bool $guardFormulaInjection = null,
+        ?array $formulaPrefixes = null
     ): string {
+        $prefixes = null;
+        if ($guardFormulaInjection ?? $document->getGuardFormulaInjection()) {
+            if (!$encodeValues) {
+                self::logErrorAndThrow(InvalidArgumentException::class, 'Formeln lassen sich nur mit encodeValues=true entschärfen');
+            }
+            $prefixes = $formulaPrefixes ?? $document->getFormulaPrefixes() ?? CsvStringHelper::FORMULA_PREFIXES;
+        }
         $delimiter ??= $document->getDelimiter();
         $enclosure ??= $document->getEnclosure();
         $targetEncoding ??= $document->getEncoding();
@@ -66,14 +80,14 @@ class CSVGenerator extends HelperAbstract {
         $header = $document->getHeader();
         if ($header !== null && $includeHeader) {
             $lines[] = $encodeValues
-                ? $this->generateLineEncoded($header, $delimiter, $enclosure)
+                ? $this->generateLineEncoded($header, $delimiter, $enclosure, formulaPrefixes: $prefixes)
                 : $this->generateLineWithEnclosureRepeat($header, $delimiter, $enclosure, $enclosureRepeat);
         }
 
         // Datenzeilen generieren
         foreach ($document->getRows() as $row) {
             if ($encodeValues) {
-                $lines[] = $this->generateLineEncoded($row, $delimiter, $enclosure, $columnWidthConfig, $header);
+                $lines[] = $this->generateLineEncoded($row, $delimiter, $enclosure, $columnWidthConfig, $header, $prefixes);
             } elseif ($columnWidthConfig !== null) {
                 $lines[] = $this->generateLineWithColumnWidth(
                     $row,
@@ -139,8 +153,10 @@ class CSVGenerator extends HelperAbstract {
      * round-trip-orientierten {@see generateLine()}. Ein gelesenes Feld geht mit
      * seinem Inhalt ein, damit `"5"" Rohr"` nicht doppelt kodiert wird. Optionale
      * ColumnWidth-Kürzung wird vor dem Encoden angewandt.
+     *
+     * @param list<string>|null $formulaPrefixes Präfixe, vor die ein Apostroph kommt (null = keine)
      */
-    protected function generateLineEncoded(HeaderLine|DataLine $line, string $delimiter, string $enclosure, ?ColumnWidthConfig $config = null, ?HeaderLine $header = null): string {
+    protected function generateLineEncoded(HeaderLine|DataLine $line, string $delimiter, string $enclosure, ?ColumnWidthConfig $config = null, ?HeaderLine $header = null, ?array $formulaPrefixes = null): string {
         $parts = [];
         foreach ($line->getFields() as $index => $field) {
             $value = $field->getDecodedValue();
@@ -149,6 +165,9 @@ class CSVGenerator extends HelperAbstract {
                 if ($config->hasWidthConfig($columnKey)) {
                     $value = $config->truncateValue($value, $columnKey);
                 }
+            }
+            if ($formulaPrefixes !== null) {
+                $value = CsvStringHelper::neutralizeFormulaInjection($value, $formulaPrefixes);
             }
             $parts[] = CsvStringHelper::encodeField($value, $delimiter, $enclosure);
         }
@@ -253,6 +272,9 @@ class CSVGenerator extends HelperAbstract {
      * @param string|null $targetEncoding Das Ziel-Encoding
      * @param string|null $delimiter Das Trennzeichen
      * @param string|null $enclosure Das Einschlusszeichen
+     * @param bool|null $guardFormulaInjection Ob Formeln entschärft werden (CWE-1236). Wenn null, gilt
+     *                           {@see Document::setGuardFormulaInjection()}. Nur mit $encodeValues.
+     * @param list<string>|null $formulaPrefixes Eigene Präfixliste. Wenn null, gilt die des Dokuments.
      * @return string Der CSV-String mit BOM
      */
     public function generateWithBom(
@@ -260,10 +282,12 @@ class CSVGenerator extends HelperAbstract {
         ?string $targetEncoding = null,
         ?string $delimiter = null,
         ?string $enclosure = null,
-        bool $encodeValues = true
+        bool $encodeValues = true,
+        ?bool $guardFormulaInjection = null,
+        ?array $formulaPrefixes = null
     ): string {
         $targetEncoding ??= $document->getEncoding();
-        $csv = $this->generate($document, $delimiter, $enclosure, null, $targetEncoding, true, $encodeValues);
+        $csv = $this->generate($document, $delimiter, $enclosure, null, $targetEncoding, true, $encodeValues, $guardFormulaInjection, $formulaPrefixes);
 
         $bom = StringHelper::getBomForEncoding($targetEncoding);
         if ($bom !== null) {
@@ -284,6 +308,9 @@ class CSVGenerator extends HelperAbstract {
      * @param string|null $targetEncoding Das Ziel-Encoding
      * @param bool $withBom Ob ein BOM geschrieben werden soll
      * @param bool $includeHeader Ob der Header mit ausgegeben werden soll
+     * @param bool|null $guardFormulaInjection Ob Formeln entschärft werden (CWE-1236). Wenn null, gilt
+     *                           {@see Document::setGuardFormulaInjection()}. Nur mit $encodeValues.
+     * @param list<string>|null $formulaPrefixes Eigene Präfixliste. Wenn null, gilt die des Dokuments.
      */
     public function toFile(
         Document $document,
@@ -294,14 +321,16 @@ class CSVGenerator extends HelperAbstract {
         ?string $targetEncoding = null,
         bool $withBom = true,
         bool $includeHeader = true,
-        bool $encodeValues = true
+        bool $encodeValues = true,
+        ?bool $guardFormulaInjection = null,
+        ?array $formulaPrefixes = null
     ): void {
         $targetEncoding ??= $document->getEncoding();
 
         if ($withBom) {
-            $csv = $this->generateWithBom($document, $targetEncoding, $delimiter, $enclosure, $encodeValues);
+            $csv = $this->generateWithBom($document, $targetEncoding, $delimiter, $enclosure, $encodeValues, $guardFormulaInjection, $formulaPrefixes);
         } else {
-            $csv = $this->generate($document, $delimiter, $enclosure, $enclosureRepeat, $targetEncoding, $includeHeader, $encodeValues);
+            $csv = $this->generate($document, $delimiter, $enclosure, $enclosureRepeat, $targetEncoding, $includeHeader, $encodeValues, $guardFormulaInjection, $formulaPrefixes);
         }
 
         File::write($file, $csv);

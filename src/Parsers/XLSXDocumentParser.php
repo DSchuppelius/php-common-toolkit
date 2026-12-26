@@ -303,7 +303,7 @@ class XLSXDocumentParser extends HelperAbstract {
                 }
                 $this->countItem();
                 $this->assertMemory(self::growth(count($this->sharedStrings)));
-                $this->sharedStrings[] = $text;
+                $this->sharedStrings[] = self::decodeXstring($text);
             }
         });
     }
@@ -432,7 +432,7 @@ class XLSXDocumentParser extends HelperAbstract {
                     if (isset($sheets[$path])) {
                         $this->rejectEntry('xl/workbook.xml', 'zwei Blätter verweisen auf denselben Eintrag');
                     }
-                    $sheets[$path] = ['name' => (string) $reader->getAttribute('name'), 'path' => $path];
+                    $sheets[$path] = ['name' => self::decodeXstring((string) $reader->getAttribute('name')), 'path' => $path];
                 }
             }
         });
@@ -620,7 +620,7 @@ class XLSXDocumentParser extends HelperAbstract {
                 break;
 
             case 'inlineStr': // Inline String
-                $value = $text ?? '';
+                $value = self::decodeXstring($text ?? '');
                 break;
 
             case 'b': // Boolean
@@ -632,7 +632,7 @@ class XLSXDocumentParser extends HelperAbstract {
                 break;
 
             case 'str': // Formula String
-                // Wert bleibt wie er ist
+                $value = $value === null ? null : self::decodeXstring($value);
                 break;
 
             case 'n': // Number (explizit)
@@ -848,6 +848,24 @@ class XLSXDocumentParser extends HelperAbstract {
     }
 
     /**
+     * Löst `_xHHHH_` auf (ST_Xstring, ECMA-376 Teil 1): So schreiben Excel und der
+     * XLSXGenerator Zeichen, die XML nicht kennt. `_x0000_` bleibt stehen, weil ein
+     * NUL-Byte in Werten viele PHP-Funktionen und Datenbanken abbrechen lässt, ebenso
+     * die Hälfte eines Ersatzpaars (D800 bis DFFF), die für sich kein Zeichen ist.
+     */
+    private static function decodeXstring(string $text): string {
+        if (!str_contains($text, '_x')) {
+            return $text;
+        }
+
+        return preg_replace_callback(
+            '/_x(?!0000|[Dd][89A-Fa-f])([0-9A-Fa-f]{4})_/',
+            static fn (array $match): string => mb_chr((int) hexdec($match[1]), 'UTF-8'),
+            $text,
+        ) ?? $text;
+    }
+
+    /**
      * Konvertiert eine Spaltenreferenz (z.B. "A", "AB") in einen 0-basierten Index.
      */
     protected function columnRefToIndex(string $ref): int {
@@ -890,7 +908,8 @@ class XLSXDocumentParser extends HelperAbstract {
     }
 
     /**
-     * Konvertiert einen Excel-Datumswert in ein DateTime-Objekt.
+     * Konvertiert einen Excel-Datumswert in ein DateTime-Objekt: die Ortszeit der
+     * Zelle in der PHP-Standardzone, denn eine Zeitzone nennt XLSX nicht.
      */
     protected function excelDateToDateTime(string $value): ?DateTimeImmutable {
         if (!is_numeric($value)) {
