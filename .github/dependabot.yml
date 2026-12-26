@@ -5,6 +5,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # PHPUnit 13 verlangt PHP 8.4.1, unterstuetzt wird hier ab PHP 8.2. Ohne diese
+    # Regel scheitert der Versuch jede Woche im Dependabot-Lauf. Sicherheits-
+    # updates sind davon nicht betroffen. Entfaellt mit der Anhebung der PHP-Version.
+    ignore:
+      - dependency-name: "phpunit/phpunit"
+        update-types:
+          - "version-update:semver-major"
 
   # 2 – Git‑Submodule‑Zeiger
   - package-ecosystem: "gitsubmodule"
