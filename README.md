@@ -118,7 +118,7 @@ For advanced PDF manipulation and processing.
 
 ### Install the Toolkit into your Project
 
-The Toolkit requires a PHP version of 8.1 or higher. The recommended way to install the SDK is through [Composer](http://getcomposer.org).
+The Toolkit requires a PHP version of 8.2 or higher. The recommended way to install the SDK is through [Composer](http://getcomposer.org).
 
 ```bash
 composer require dschuppelius/php-common-toolkit
