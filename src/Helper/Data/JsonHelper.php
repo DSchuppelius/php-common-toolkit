@@ -58,8 +58,23 @@ class JsonHelper extends HelperAbstract {
         try {
             return json_decode($json, $associative, max(1, $depth), JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "JSON-Dekodierung fehlgeschlagen: " . $e->getMessage());
+            self::logErrorAndThrow(InvalidArgumentException::class, "JSON-Dekodierung fehlgeschlagen: " . $e->getMessage(), previous: $e);
         }
+    }
+
+    /**
+     * Dekodiert Text, der kein gültiges JSON sein muss (Datenbankspalte,
+     * Zustandsdatei, Antwort eines fremden Dienstes): null statt Ausnahme und
+     * ohne Protokolleintrag. Auch der JSON-Text `null` ergibt null; ob und welcher
+     * Fehler vorlag, sagt danach json_last_error().
+     *
+     * @param string $json Der Text
+     * @param bool $associative Ob Objekte als assoziative Arrays zurückgegeben werden sollen
+     * @param int $depth Maximale Verschachtelungstiefe
+     * @return mixed Die dekodierte JSON-Struktur oder null, wenn der Text kein JSON ist
+     */
+    public static function tryDecode(string $json, bool $associative = true, int $depth = 512): mixed {
+        return json_decode($json, $associative, max(1, $depth));
     }
 
     /**
@@ -75,8 +90,25 @@ class JsonHelper extends HelperAbstract {
         try {
             return json_encode($data, JSON_THROW_ON_ERROR | $flags, max(1, $depth));
         } catch (JsonException $e) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "JSON-Kodierung fehlgeschlagen: " . $e->getMessage());
+            self::logErrorAndThrow(InvalidArgumentException::class, "JSON-Kodierung fehlgeschlagen: " . $e->getMessage(), previous: $e);
         }
+    }
+
+    /**
+     * Kodiert Daten, die sich nicht kodieren lassen müssen (fremder Text ohne
+     * gültiges UTF-8, INF, zu tiefe Verschachtelung): null statt Ausnahme und
+     * ohne Protokolleintrag. Den Grund nennt danach json_last_error().
+     *
+     * @param mixed $data Die zu kodierenden Daten
+     * @param int $flags JSON-Encoding-Flags
+     * @param int $depth Maximale Verschachtelungstiefe
+     * @return string|null Der JSON-String oder null, wenn sich die Daten nicht kodieren lassen
+     */
+    public static function tryEncode(mixed $data, int $flags = 0, int $depth = 512): ?string {
+        $json = json_encode($data, $flags & ~JSON_THROW_ON_ERROR, max(1, $depth));
+
+        // Mit JSON_PARTIAL_OUTPUT_ON_ERROR ist ein Teilergebnis gewollt.
+        return $json === false ? null : $json;
     }
 
     /**

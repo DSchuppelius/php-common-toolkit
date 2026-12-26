@@ -969,6 +969,20 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.29.0 — Links beim Löschen, Dateien mit mehreren Bewerbern
+
+- **Fehler behoben:** `File::delete()` entfernte bei einem symbolischen Link dessen Ziel und ließ den Link stehen. Jetzt
+  wird der Link entfernt, das Ziel bleibt, wie bei `Folder::delete()`.
+- Neu für Dateien, die ein anderer Prozess jederzeit wegnehmen darf: `File::tryRead()`, `File::trySize()`,
+  `File::tryModifiedTime()`, `File::tryDelete()` und `File::tryRename()`. Sie melden einen Fehlschlag mit null oder
+  false, werfen nicht und schreiben kein Protokoll. `tryDelete()` und `tryRename()` sagen damit auch, welcher Prozess
+  den Zuschlag bekam. `Folder::tryDelete()` entfernt ein Verzeichnis nur, wenn es leer ist.
+- Neu: `JsonHelper::tryDecode()` und `JsonHelper::tryEncode()` (null statt Ausnahme, ohne Protokoll). Die Ausnahmen von
+  `decode()` und `encode()` tragen jetzt die `JsonException` als Vorgänger.
+- Neu: `IPHelper::isGlobalIP()`, das anders als `isPublicIP()` auch Provider-Netze (100.64.0.0/10) ausschließt.
+- `File::append()` sperrt die Datei mit `lock: true` beim Schreiben. `Folder::isReadable()` und `Folder::isWritable()`
+  prüfen mit `logging: false` still, wie es `File` schon konnte.
+
 ### 2.28.0 — PHPStan-Regel: Helfer statt roher PHP-Funktionen
 
 - Neu: `CommonToolkit\PHPStan\PreferToolkitHelperRule` mit eigener Einbindungsdatei `phpstan-helper-rules.neon`.

@@ -625,6 +625,22 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
     }
 
     /**
+     * Inhalt einer Datei, die ein anderer Prozess jederzeit wegnehmen darf
+     * (Warteschlange, Zustandsdatei, /proc): null statt Ausnahme und ohne
+     * Protokolleintrag. Für alle anderen Dateien gilt {@see read()}. Wie alle
+     * try-Methoden prüft auch diese keine Windows-Gerätenamen.
+     *
+     * @param string $file Der Pfad zur Datei.
+     * @return string|null Der Inhalt oder null, wenn die Datei fehlt oder nicht lesbar ist.
+     */
+    public static function tryRead(string $file): ?string {
+        // Ein Verzeichnis lieferte sonst einen leeren Text statt eines Fehlschlags.
+        $content = @is_dir($file) ? false : @file_get_contents($file);
+
+        return $content === false ? null : $content;
+    }
+
+    /**
      * Liest den Inhalt der angegebenen Datei und konvertiert ihn zu UTF-8.
      *
      * @param string $file Der Pfad zur Datei.
@@ -1653,12 +1669,22 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
     }
 
     /**
-     * Löscht die angegebene Datei.
+     * Löscht die angegebene Datei. Ein symbolischer Link wird selbst entfernt,
+     * sein Ziel bleibt unangetastet (wie {@see Folder::delete()}).
      *
      * @param string $file Der Pfad zur Datei.
      * @throws Exception Wenn die Datei nicht gelöscht werden kann.
      */
     public static function delete(string $file): void {
+        // `@`: is_link warnt auf Pfaden außerhalb von open_basedir; die Prüfung übernimmt exists().
+        if (@is_link($file)) {
+            if (!unlink($file)) {
+                self::logErrorAndThrow(Exception::class, "Fehler beim Entfernen des Links: $file");
+            }
+            self::logDebug("Link entfernt: $file");
+            return;
+        }
+
         $file = self::getRealPath($file);
         if (!self::exists($file)) {
             self::logNotice("Datei nicht gefunden, wird nicht gelöscht: $file");
@@ -1669,6 +1695,23 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         }
         unset(self::$mimeTypeCache[$file], self::$chardetCache[$file]);
         self::logDebug("Datei gelöscht: $file");
+    }
+
+    /**
+     * Löscht eine Datei, um die sich mehrere Prozesse bewerben: true nur für den,
+     * der sie wirklich entfernt hat. Eine fehlende Datei ist kein Fehler und
+     * hinterlässt keinen Protokolleintrag. Links werden selbst entfernt.
+     *
+     * @param string $file Der Pfad zur Datei.
+     * @return bool True, wenn dieser Aufruf die Datei gelöscht hat.
+     */
+    public static function tryDelete(string $file): bool {
+        if (!@unlink($file)) {
+            return false;
+        }
+        unset(self::$mimeTypeCache[$file], self::$chardetCache[$file]);
+
+        return true;
     }
 
     /**
@@ -1688,6 +1731,19 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileNotWrittenException::class, "Dateigröße konnte nicht ermittelt werden: $file");
         }
         return $size;
+    }
+
+    /**
+     * Größe einer Datei, die ein anderer Prozess jederzeit wegnehmen darf: null
+     * statt Ausnahme und ohne Protokolleintrag (siehe {@see tryRead()}).
+     *
+     * @param string $file Der Pfad zur Datei.
+     * @return int|null Die Größe in Bytes oder null, wenn dort keine Datei liegt.
+     */
+    public static function trySize(string $file): ?int {
+        $size = @is_file($file) ? @filesize($file) : false;
+
+        return $size === false ? null : $size;
     }
 
     /**
@@ -1880,6 +1936,28 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         unset(self::$mimeTypeCache[$oldName], self::$mimeTypeCache[$newName]);
         unset(self::$chardetCache[$oldName], self::$chardetCache[$newName]);
         self::logDebug("Datei umbenannt von $oldName zu $newName");
+    }
+
+    /**
+     * Benennt eine Datei um, um die sich mehrere Prozesse bewerben: true nur für
+     * den, der sie bekommen hat. Der Wechsel ist innerhalb eines Dateisystems
+     * unteilbar, ein vorhandenes Ziel wird wie bei rename(2) ersetzt. Ein
+     * verlorener Wettlauf ist kein Fehler und hinterlässt keinen Protokolleintrag.
+     * Links werden selbst umbenannt, Verzeichnisse mitsamt Inhalt. Anders als
+     * {@see rename()} braucht das Ziel den vollen Pfad.
+     *
+     * @param string $oldPath Der bisherige Pfad.
+     * @param string $newPath Der neue Pfad.
+     * @return bool True, wenn dieser Aufruf die Datei umbenannt hat.
+     */
+    public static function tryRename(string $oldPath, string $newPath): bool {
+        if (!@rename($oldPath, $newPath)) {
+            return false;
+        }
+        unset(self::$mimeTypeCache[$oldPath], self::$mimeTypeCache[$newPath]);
+        unset(self::$chardetCache[$oldPath], self::$chardetCache[$newPath]);
+
+        return true;
     }
 
     /**
@@ -2389,15 +2467,16 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @param string $file Der Pfad zur Datei.
      * @param string $data Die anzuhängenden Daten.
      * @param bool $newline Zeilenumbruch vor den Daten einfügen (Standard: false).
+     * @param bool $lock Datei beim Schreiben sperren, wenn mehrere Prozesse anhängen (Standard: false).
      * @throws FileNotWrittenException Wenn die Datei nicht geschrieben werden kann.
      */
-    public static function append(string $file, string $data, bool $newline = false): void {
+    public static function append(string $file, string $data, bool $newline = false, bool $lock = false): void {
         self::validateNotReservedName($file);
 
         $file = self::getRealPath($file);
         $content = $newline && self::exists($file) && self::size($file) > 0 ? PHP_EOL . $data : $data;
 
-        if (file_put_contents($file, $content, FILE_APPEND) === false) {
+        if (file_put_contents($file, $content, $lock ? FILE_APPEND | LOCK_EX : FILE_APPEND) === false) {
             self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Anhängen an die Datei: $file");
         }
         self::logDebug("Daten erfolgreich an Datei angehängt: $file");
@@ -2460,6 +2539,20 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileNotFoundException::class, "Fehler beim Abrufen der Modifikationszeit: $file");
         }
         return $time;
+    }
+
+    /**
+     * Zeitpunkt der letzten Modifikation einer Datei, die ein anderer Prozess
+     * jederzeit wegnehmen darf: null statt Ausnahme und ohne Protokolleintrag
+     * (siehe {@see tryRead()}).
+     *
+     * @param string $file Der Pfad zur Datei.
+     * @return int|null Unix-Timestamp oder null, wenn die Datei fehlt.
+     */
+    public static function tryModifiedTime(string $file): ?int {
+        $time = @filemtime($file);
+
+        return $time === false ? null : $time;
     }
 
     /**

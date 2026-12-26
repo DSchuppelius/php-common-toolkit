@@ -144,6 +144,16 @@ class IPHelperTest extends BaseTestCase {
         $this->assertFalse(IPHelper::isPublicIP('127.0.0.1'));
     }
 
+    public function test_is_global_ip_also_excludes_provider_networks(): void {
+        $this->assertTrue(IPHelper::isGlobalIP('8.8.8.8'));
+        $this->assertTrue(IPHelper::isGlobalIP('2606:4700:4700::1111'));
+
+        foreach (['10.0.0.1', '127.0.0.1', '169.254.169.254', '100.64.0.1', '192.0.2.1', '::1', 'fd00::1', '', null, 'kein-ip'] as $address) {
+            $this->assertFalse(IPHelper::isGlobalIP($address), (string) $address);
+        }
+        $this->assertTrue(IPHelper::isPublicIP('100.64.0.1'), 'der Unterschied zu isPublicIP()');
+    }
+
     // ===== isInRange =====
 
     public function test_is_in_range_i_pv4(): void {

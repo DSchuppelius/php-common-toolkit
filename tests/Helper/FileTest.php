@@ -1140,4 +1140,79 @@ class FileTest extends BaseTestCase {
         $this->assertSame('utf-16le', File::mimeEncodingFromContent($utf16));
         $this->assertSame('text/plain', File::mimeTypeFromMagicBytes($utf16));
     }
+
+    // ===== Links und Dateien mit mehreren Bewerbern =====
+
+    public function test_delete_removes_the_link_and_keeps_its_target(): void {
+        $link = $this->testFile . '.link';
+        symlink($this->testFile, $link);
+
+        File::delete($link);
+
+        $this->assertFalse(is_link($link));
+        $this->assertFileExists($this->testFile);
+    }
+
+    public function test_delete_removes_a_dangling_link(): void {
+        $link = $this->testFile . '.link';
+        symlink($this->testFile . '.fehlt', $link);
+
+        File::delete($link);
+
+        $this->assertFalse(is_link($link));
+    }
+
+    public function test_try_read_returns_null_instead_of_throwing(): void {
+        $this->assertSame('This is a test file.', File::tryRead($this->testFile));
+        $this->assertNull(File::tryRead($this->testFile . '.fehlt'));
+        $this->assertNull(File::tryRead(sys_get_temp_dir()));
+    }
+
+    public function test_try_modified_time_returns_null_for_a_missing_file(): void {
+        touch($this->testFile, 1_700_000_000);
+        clearstatcache();
+
+        $this->assertSame(1_700_000_000, File::tryModifiedTime($this->testFile));
+        $this->assertNull(File::tryModifiedTime($this->testFile . '.fehlt'));
+    }
+
+    public function test_try_size_returns_null_when_there_is_no_file(): void {
+        $this->assertSame(20, File::trySize($this->testFile));
+        $this->assertNull(File::trySize($this->testFile . '.fehlt'));
+        $this->assertNull(File::trySize(sys_get_temp_dir()));
+    }
+
+    public function test_try_delete_tells_who_removed_the_file(): void {
+        $this->assertTrue(File::tryDelete($this->testFile));
+        $this->assertFileDoesNotExist($this->testFile);
+        $this->assertFalse(File::tryDelete($this->testFile));
+    }
+
+    public function test_try_delete_removes_the_link_and_keeps_its_target(): void {
+        $link = $this->testFile . '.link';
+        symlink($this->testFile, $link);
+
+        $this->assertTrue(File::tryDelete($link));
+        $this->assertFalse(is_link($link));
+        $this->assertFileExists($this->testFile);
+    }
+
+    public function test_try_rename_tells_who_got_the_file(): void {
+        $claimed = $this->testFile . '.claimed';
+
+        try {
+            $this->assertTrue(File::tryRename($this->testFile, $claimed));
+            $this->assertStringEqualsFile($claimed, 'This is a test file.');
+            $this->assertFalse(File::tryRename($this->testFile, $claimed), 'der zweite Bewerber geht leer aus');
+            $this->assertFileExists($claimed);
+        } finally {
+            @unlink($claimed);
+        }
+    }
+
+    public function test_append_with_lock_keeps_the_existing_content(): void {
+        File::append($this->testFile, 'zweite Zeile', newline: true, lock: true);
+
+        $this->assertStringEqualsFile($this->testFile, 'This is a test file.' . PHP_EOL . 'zweite Zeile');
+    }
 }
