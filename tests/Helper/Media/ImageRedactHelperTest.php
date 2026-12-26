@@ -12,8 +12,10 @@ declare(strict_types=1);
 
 namespace Tests\Helper\Media;
 
+use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Helper\Media\ImageRedactHelper;
 use GdImage;
+use Symfony\Component\Process\Process;
 use Tests\Contracts\BaseTestCase;
 
 /**
@@ -150,6 +152,32 @@ class ImageRedactHelperTest extends BaseTestCase {
             }
             $this->assertGreaterThan(0xE0E0E0, imagecolorat($pixels, 28, 12) & 0xFFFFFF);
         }
+    }
+
+    /**
+     * Ohne ext-exif ist die Drehung unbekannt: Ein geschwärztes Bild, dessen Balken an der
+     * falschen Stelle sitzt, wäre schlimmer als keins.
+     */
+    public function test_jpeg_with_exif_is_refused_without_the_extension(): void {
+        $jpeg = $this->whiteImage('jpeg');
+        $cases = ['mit' => $this->withExif($jpeg, 6), 'ohne' => $jpeg];
+        $script = 'require $argv[1];
+            if (function_exists("exif_read_data")) { exit(9); }
+            $result = CommonToolkit\Helper\Media\ImageRedactHelper::redact(file_get_contents($argv[2]), "image/jpeg", []);
+            echo $result === null ? "abgelehnt" : "geschwaerzt";';
+
+        $results = [];
+        foreach ($cases as $name => $bytes) {
+            $results[$name] = File::withTemp($bytes, function (string $path) use ($script): string {
+                $process = new Process([PHP_BINARY, '-d', 'disable_functions=exif_read_data', '-r', $script, dirname(__DIR__, 3) . '/vendor/autoload.php', $path]);
+                $process->run();
+                $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+
+                return $process->getOutput();
+            });
+        }
+
+        $this->assertSame(['mit' => 'abgelehnt', 'ohne' => 'geschwaerzt'], $results);
     }
 
     public function test_image_dimensions_are_limited_before_decoding(): void {

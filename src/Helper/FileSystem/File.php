@@ -68,11 +68,14 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         "%!PS" => 'application/postscript',
     ];
 
-    /** @var array<string, string|false> Cache für chardet-Ergebnisse (Pfad -> Encoding) */
-    private static array $chardetCache = [];
+    /** Höchstzahl gemerkter chardet-Ergebnisse, damit der Cache in langlebigen Prozessen nicht wächst. */
+    private const CHARDET_CACHE_SIZE = 256;
 
-    /** @var array<string, string|false> Cache für MIME-Typ-Ergebnisse (Pfad -> MIME-Typ) */
-    private static array $mimeTypeCache = [];
+    /**
+     * @var array<string, string|false> Cache für chardet-Ergebnisse (Prüfsumme des Inhalts -> Encoding).
+     *                                  Der Pfad taugt nicht als Schlüssel: Was dort liegt, wechselt.
+     */
+    private static array $chardetCache = [];
 
     /**
      * Gibt den realen Dateipfad zurück oder false, wenn die Datei nicht gefunden wurde.
@@ -129,27 +132,18 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
 
         static $finfo = null;
 
-        if (isset(self::$mimeTypeCache[$file])) {
-            return self::$mimeTypeCache[$file];
-        }
-
         if (class_exists('finfo')) {
             self::logDebug("Nutze finfo für MIME-Typ: $file");
             $finfo ??= new \finfo(FILEINFO_MIME_TYPE);
             $result = $finfo->file($file);
             if ($result !== false) {
-                self::$mimeTypeCache[$file] = $result;
                 return $result;
             }
         }
 
         if (Platform::isLinux()) {
             self::logWarning("Fallback via Shell für MIME-Typ: $file");
-            $result = self::detectViaShell('mimetype', $file);
-            if ($result !== false) {
-                self::$mimeTypeCache[$file] = $result;
-            }
-            return $result;
+            return self::detectViaShell('mimetype', $file);
         }
 
         return self::logErrorAndReturn(false, "MIME-Typ konnte nicht bestimmt werden: $file");
@@ -167,8 +161,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * bestimmte Typ, den dieselbe Erkennung findet: XML ohne Prolog, JSON, HTML und
      * Binärsignaturen. Die libmagic von PHP 8.6 meldet etwa ein PNG-Signatur-Stück
      * als text/plain (8.5: application/octet-stream).
-     *
-     * Bewusst ohne Cache: der Cache-Schlüssel wäre der komplette Inhalt.
      *
      * @param string $bytes Der Inhalt als Rohbytes; die ersten Bytes genügen für Binärformate.
      * @return string|false Der erkannte MIME-Typ oder false bei leerem Inhalt.
@@ -375,10 +367,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             return false;
         }
 
-        if (array_key_exists($file, self::$chardetCache)) {
-            return self::logDebugAndReturn(self::$chardetCache[$file], "Chardet Cache-Hit für $file");
-        }
-
         $content = self::readPartial($file);
 
         // Prüfe zuerst auf UTF-8 BOM oder gültiges UTF-8
@@ -387,7 +375,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             if ($bomEncoding !== null) {
                 self::logDebug("Zeichencodierung via BOM erkannt: $bomEncoding für $file");
                 self::adjustLocaleBasedOnEncoding($bomEncoding);
-                self::$chardetCache[$file] = $bomEncoding;
                 return $bomEncoding;
             }
 
@@ -396,15 +383,36 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
                 // Prüfe ob es auch als ASCII interpretiert werden kann
                 if (mb_check_encoding($content, 'ASCII')) {
                     self::logDebug("Zeichencodierung erkannt: ASCII für $file");
-                    self::$chardetCache[$file] = 'ASCII';
                     return 'ASCII';
                 }
                 self::logDebug("Zeichencodierung erkannt: UTF-8 für $file");
-                self::$chardetCache[$file] = 'UTF-8';
                 return 'UTF-8';
             }
         }
 
+        // Ab hier wird die ganze Datei gelesen und ein Programm gestartet; readAsUtf8 und
+        // seine Aufrufer fragen je Datei mehrfach.
+        $checksum = @hash_file('xxh128', $file);
+        if ($checksum === false) {
+            return self::detectLegacyFileEncoding($file, $content);
+        }
+        if (array_key_exists($checksum, self::$chardetCache)) {
+            return self::logDebugAndReturn(self::$chardetCache[$checksum], "Chardet Cache-Hit für $file");
+        }
+        $detected = self::detectLegacyFileEncoding($file, $content);
+        if (count(self::$chardetCache) >= self::CHARDET_CACHE_SIZE) {
+            array_shift(self::$chardetCache);
+        }
+
+        return self::$chardetCache[$checksum] = $detected;
+    }
+
+    /**
+     * Zeichencodierung einer Datei, deren Anfang weder BOM noch gültiges UTF-8 ist.
+     *
+     * @param string|false $content Der Dateianfang aus {@see readPartial()}.
+     */
+    private static function detectLegacyFileEncoding(string $file, string|false $content): string|false {
         // Gemischte Datei: UTF-8-kodierte Zeichen in Woertern neben Legacy-Bytes
         // (v1-Ausgaben: Kopf oder Textspalte UTF-8, der Rest CP850/Latin-1; auch
         // doppelt kodierter DOS-Text neben CP850, StringHelper::containsUtf8CharInWord).
@@ -416,7 +424,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         if ($content !== false && self::containsUtf8CharInWord($file)) {
             self::logDebug("Zeichencodierung erkannt: UTF-8 mit Legacy-Bytes für $file");
             self::adjustLocaleBasedOnEncoding('UTF-8');
-            self::$chardetCache[$file] = 'UTF-8';
             return 'UTF-8';
         }
 
@@ -480,7 +487,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
 
             self::adjustLocaleBasedOnEncoding($detected);
             self::logDebug("Shell-basierte Zeichencodierung erkannt: $detected für $file");
-            self::$chardetCache[$file] = $detected;
             return $detected;
         }
 
@@ -491,7 +497,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             if ($legacyEncoding !== null) {
                 self::logDebug("Heuristik-basierte Zeichencodierung erkannt: $legacyEncoding für $file");
                 self::adjustLocaleBasedOnEncoding($legacyEncoding);
-                self::$chardetCache[$file] = $legacyEncoding;
                 return $legacyEncoding;
             }
 
@@ -500,19 +505,15 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             if ($detected !== false) {
                 self::logDebug("Zeichencodierung via PHP-Fallback erkannt: $detected für $file");
                 self::adjustLocaleBasedOnEncoding($detected);
-                self::$chardetCache[$file] = $detected;
                 return $detected;
             }
         }
 
-        // Nichts erkannt - false cachen
-        self::$chardetCache[$file] = false;
         return false;
     }
 
     /**
-     * Leert den chardet-Cache.
-     * Nützlich für Tests oder nach Dateiänderungen.
+     * Leert den chardet-Cache. Nach Dateiänderungen nicht nötig: Er hängt am Inhalt, nicht am Pfad.
      */
     public static function clearChardetCache(): void {
         self::$chardetCache = [];
@@ -549,8 +550,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn die Datei existiert, andernfalls false.
      */
     public static function exists(string $file): bool {
-        // Windows-reservierte Gerätenamen ignorieren (auch auf Linux für Samba-Kompatibilität)
-        if (self::isWindowsReservedName($file)) {
+        if (self::isDeviceName($file)) {
             return self::logDebugAndReturn(false, "Windows-reservierter Gerätename ignoriert: $file");
         }
 
@@ -573,7 +573,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn eine reguläre Datei vorliegt.
      */
     public static function isFile(string $file): bool {
-        if (self::isWindowsReservedName($file) || Folder::isBlockedByOpenBasedir($file)) {
+        if (self::isDeviceName($file) || Folder::isBlockedByOpenBasedir($file)) {
             return false;
         }
 
@@ -588,7 +588,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn ein symbolischer Link vorliegt.
      */
     public static function isLink(string $path): bool {
-        if (self::isWindowsReservedName($path) || Folder::isBlockedByOpenBasedir($path)) {
+        if (self::isDeviceName($path) || Folder::isBlockedByOpenBasedir($path)) {
             return false;
         }
 
@@ -597,6 +597,12 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
 
     /**
      * Liest den Inhalt der angegebenen Datei.
+     *
+     * Ein Pfad, der mit http:// oder https:// beginnt, wird abgerufen, auch von internen
+     * Adressen; das gilt ebenso für {@see tryRead()}, {@see openStream()}, {@see readChunks()}
+     * und {@see copyStream()}. Kommt der Pfad aus fremden Daten, vorher mit {@see isFile()}
+     * oder {@see Folder::resolveWithin()} prüfen: Beide lassen nur vorhandene Dateien durch
+     * und rufen nichts ab.
      *
      * @param string $file Der Pfad zur Datei oder eine URL (http/https).
      * @param array<string, mixed>|null $httpOptions HTTP-Optionen für URLs, z.B. ['timeout' => 2]; ohne Angabe
@@ -1581,7 +1587,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         // Ältere PHP-Versionen (belegt: 8.2) leeren den Stat-Cache bei chmod
         // nicht — Folgeabfragen im selben Prozess sähen sonst die alten Rechte.
         clearstatcache(true, $file);
-        unset(self::$mimeTypeCache[$file]);
     }
 
     /**
@@ -1592,7 +1597,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      */
     private static function prepareWithPermissions(string $file, int $permissions): void {
         if (!is_file($file)) {
-            $handle = @fopen($file, 'x');
+            $handle = self::openForOwner($file);
             if ($handle === false) {
                 self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Anlegen der Datei: $file");
             }
@@ -1602,6 +1607,26 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         // ErrorException, bevor die dokumentierte FileNotWrittenException greift.
         if (!@chmod($file, $permissions)) {
             self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Setzen von Rechten (0" . decoct($permissions) . ") für Datei: $file");
+        }
+    }
+
+    /**
+     * Legt eine Datei neu an, die von Anfang an nur dem Eigentümer offensteht. Ein chmod
+     * danach käme zu spät: Wer sie dazwischen öffnet, liest den späteren Inhalt mit.
+     * Unter Thread-PHP (ZTS) bleibt nur das chmod: Die umask gilt für alle Threads, zwei
+     * gleichzeitige Wechsel ließen sie dauerhaft verstellt zurück.
+     *
+     * @return resource|false false, wenn es den Pfad schon gibt oder er nicht anlegbar ist.
+     */
+    private static function openForOwner(string $file): mixed {
+        $umask = ZEND_THREAD_SAFE ? null : umask(0077);
+        try {
+            // 'x' legt exklusiv an: kein Überschreiben einer untergeschobenen Datei.
+            return @fopen($file, 'x');
+        } finally {
+            if ($umask !== null) {
+                umask($umask);
+            }
         }
     }
 
@@ -1650,8 +1675,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
 
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $path = $directory . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(8)) . $suffix;
-            // 'x' legt exklusiv an: kein Überschreiben einer untergeschobenen Datei.
-            $handle = @fopen($path, 'x');
+            $handle = self::openForOwner($path);
             if ($handle === false) {
                 continue;
             }
@@ -1718,7 +1742,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         if (!unlink($file)) {
             self::logErrorAndThrow(Exception::class, "Fehler beim Löschen der Datei: $file");
         }
-        unset(self::$mimeTypeCache[$file], self::$chardetCache[$file]);
         self::logDebug("Datei gelöscht: $file");
     }
 
@@ -1731,12 +1754,7 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn dieser Aufruf die Datei gelöscht hat.
      */
     public static function tryDelete(string $file): bool {
-        if (self::isImpossiblePath($file) || !@unlink($file)) {
-            return false;
-        }
-        unset(self::$mimeTypeCache[$file], self::$chardetCache[$file]);
-
-        return true;
+        return !self::isImpossiblePath($file) && @unlink($file);
     }
 
     /**
@@ -1882,7 +1900,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Kopieren von $sourceFile nach $destinationFile");
         }
 
-        unset(self::$mimeTypeCache[$destinationFile], self::$chardetCache[$destinationFile]);
         self::logInfo("Datei erfolgreich kopiert: $sourceFile -> $destinationFile");
     }
 
@@ -1958,8 +1975,6 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Umbenennen von $oldName nach $newName");
         }
 
-        unset(self::$mimeTypeCache[$oldName], self::$mimeTypeCache[$newName]);
-        unset(self::$chardetCache[$oldName], self::$chardetCache[$newName]);
         self::logDebug("Datei umbenannt von $oldName zu $newName");
     }
 
@@ -1976,17 +1991,12 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
      * @return bool True, wenn dieser Aufruf die Datei umbenannt hat.
      */
     public static function tryRename(string $oldPath, string $newPath): bool {
-        if (self::isImpossiblePath($oldPath) || self::isImpossiblePath($newPath) || !@rename($oldPath, $newPath)) {
-            return false;
-        }
-        unset(self::$mimeTypeCache[$oldPath], self::$mimeTypeCache[$newPath]);
-        unset(self::$chardetCache[$oldPath], self::$chardetCache[$newPath]);
-
-        return true;
+        return !self::isImpossiblePath($oldPath) && !self::isImpossiblePath($newPath) && @rename($oldPath, $newPath);
     }
 
     /**
-     * Erstellt eine Datei mit dem angegebenen Inhalt und den Berechtigungen.
+     * Erstellt eine Datei mit dem angegebenen Inhalt und den Berechtigungen. Die Rechte
+     * stehen, bevor Inhalt darin steht; scheitert ein Schritt, bleibt keine Datei zurück.
      *
      * @param string $file Der Pfad zur Datei.
      * @param int $permissions Die Berechtigungen für die Datei (Standard: 0644).
@@ -2002,12 +2012,20 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileExistsException::class, "Datei existiert bereits: $file");
         }
 
-        if (file_put_contents($file, $content) === false) {
+        $handle = self::openForOwner($file);
+        if ($handle === false) {
             self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Erstellen der Datei: $file");
         }
 
-        if (!chmod($file, $permissions)) {
-            self::logErrorAndThrow(Exception::class, "Fehler beim Setzen von Rechten (0" . decoct($permissions) . ") für Datei: $file");
+        $permitted = @chmod($file, $permissions);
+        $written = $permitted && @fwrite($handle, $content) === strlen($content);
+        fclose($handle);
+        if (!$written) {
+            @unlink($file);
+            if (!$permitted) {
+                self::logErrorAndThrow(Exception::class, "Fehler beim Setzen von Rechten (0" . decoct($permissions) . ") für Datei: $file");
+            }
+            self::logErrorAndThrow(FileNotWrittenException::class, "Fehler beim Erstellen der Datei: $file");
         }
 
         self::logInfo("Datei erstellt: $file mit Rechten 0" . decoct($permissions));
@@ -2070,9 +2088,11 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
     }
 
     /**
-     * Ermittelt die Anzahl der Textzeilen in einer Datei.
+     * Ermittelt die Anzahl der Textzeilen in einer Datei. Ein Zeilenumbruch beendet eine
+     * Zeile und beginnt keine neue: "a\nb\n" hat zwei Zeilen, eine leere Datei keine.
      *
      * @param string $file Der Pfad zur Datei.
+     * @param bool $skipEmpty Leere Zeilen nicht mitzählen (Standard: false).
      * @return int Die Anzahl der Zeilen.
      * @throws FileNotFoundException Wenn die Datei nicht gefunden wird.
      */
@@ -2088,9 +2108,8 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
             self::logErrorAndThrow(FileNotFoundException::class, "Fehler beim Öffnen der Datei für Zeilenzählung: $file");
         }
 
-        while (!feof($handle)) {
-            $line = fgets($handle);
-            if ($skipEmpty && trim($line === false ? '' : $line) === '') {
+        while (($line = fgets($handle)) !== false) {
+            if ($skipEmpty && trim($line) === '') {
                 continue;
             }
             $lines++;
@@ -2375,6 +2394,17 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
     }
 
     /**
+     * Ob der Pfad auf diesem System ein Gerät statt einer Datei meint. Nur Windows deutet
+     * `aux.pdf` so; anderswo sind solche Dateien gewöhnliche Dateien und müssen zu sehen,
+     * zu lesen und zu löschen sein. Angelegt werden sie nirgends ({@see validateNotReservedName()}).
+     *
+     * @internal
+     */
+    public static function isDeviceName(string $path): bool {
+        return Platform::isWindows() && self::isWindowsReservedName($path);
+    }
+
+    /**
      * Bereinigt einen Dateinamen für sichere Verwendung im Dateisystem.
      * Entfernt Pfade und ungültige Zeichen. Ersetzt Sonderzeichen durch Unterstriche.
      *
@@ -2633,6 +2663,43 @@ class File extends ConfiguredHelperAbstract implements FileSystemInterface {
         $perms = $perms & 0777;
 
         return $octal ? sprintf('%04o', $perms) : $perms;
+    }
+
+    /**
+     * Ob der Pfad dem Benutzer dieses Prozesses gehört und kein Link ist. Für Dateien und
+     * Verzeichnisse mit vorhersagbarem Namen im gemeinsamen Temp-Ordner: Dort kann auch ein
+     * anderer Benutzer etwas ablegen. Unter Windows, das keine Unix-Rechte kennt, wird nur
+     * auf Links geprüft.
+     *
+     * @param string $path Datei oder Verzeichnis.
+     * @param bool $exclusive Zusätzlich verlangen, dass Gruppe und andere keine Rechte haben (Standard: false).
+     */
+    public static function isOwnedByProcess(string $path, bool $exclusive = false): bool {
+        if (self::isImpossiblePath($path)) {
+            return false;
+        }
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        if ($stat === false || ($stat['mode'] & 0170000) === 0120000) {
+            return false;
+        }
+
+        return Platform::isWindows()
+            || ($stat['uid'] === self::processUserId() && (!$exclusive || ($stat['mode'] & 0077) === 0));
+    }
+
+    /**
+     * Effektive Benutzerkennung; ohne ext-posix die einer selbst angelegten Datei
+     * (getmyuid() nennt den Eigentümer des Skripts, nicht den des Prozesses).
+     */
+    private static function processUserId(): ?int {
+        if (function_exists('posix_geteuid')) {
+            return posix_geteuid();
+        }
+        $handle = @tmpfile();
+        $stat = $handle === false ? false : fstat($handle);
+
+        return $stat === false ? null : $stat['uid'];
     }
 
     /**

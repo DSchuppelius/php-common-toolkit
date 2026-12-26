@@ -544,6 +544,144 @@ class ZipFileTest extends BaseTestCase {
         File::delete($zipPath);
     }
 
+    public function test_create_replaces_an_existing_archive(): void {
+        $zipPath = $this->tempDir . DIRECTORY_SEPARATOR . 'export.zip';
+        $first = $this->createTempFile('a.txt', 'erster Vorgang');
+        $second = $this->createTempFile('b.txt', 'zweiter Vorgang');
+
+        ZipFile::create([$first, $second], $zipPath);
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($zipPath));
+        $zip->setArchiveComment('erster Vorgang');
+        $zip->close();
+
+        File::write($second, 'geändert');
+        ZipFile::create([$second], $zipPath);
+
+        $this->assertSame(['b.txt' => 'geändert'], ZipFile::readEntriesFromFile($zipPath));
+        $this->assertTrue($zip->open($zipPath));
+        $this->assertSame('', $zip->getArchiveComment());
+        $zip->close();
+    }
+
+    public function test_create_does_not_overwrite_a_file_that_is_no_archive(): void {
+        $target = $this->createTempFile('bericht.pdf', str_repeat('kein Archiv ', 20));
+
+        try {
+            ZipFile::create([$this->createTempFile('a.txt', 'A')], $target);
+            $this->fail('Exception erwartet.');
+        } catch (Exception) {
+            $this->assertSame(str_repeat('kein Archiv ', 20), $this->readFile($target));
+        }
+    }
+
+    /** Ein Rückgabewert true ohne Datei täuschte dem Aufrufer ein Archiv vor. */
+    public function test_create_without_any_source_throws_and_keeps_the_old_archive(): void {
+        $zipPath = $this->tempDir . DIRECTORY_SEPARATOR . 'export.zip';
+        $empty = $this->tempDir . DIRECTORY_SEPARATOR . 'leer';
+        Folder::create($empty);
+        $attempts = [
+            static fn () => ZipFile::create([], $zipPath),
+            static fn () => ZipFile::create(['/nonexistent/missing.txt'], $zipPath),
+            static fn () => ZipFile::createFromDirectory($empty, $zipPath),
+        ];
+
+        foreach ([null, ['a.txt' => 'A']] as $existing) {
+            if ($existing !== null) {
+                ZipFile::create([$this->createTempFile('a.txt', 'A')], $zipPath);
+            }
+            foreach ($attempts as $attempt) {
+                try {
+                    $attempt();
+                    $this->fail('Exception erwartet.');
+                } catch (Exception $e) {
+                    $this->assertStringContainsString($zipPath, $e->getMessage());
+                }
+                if ($existing === null) {
+                    $this->assertFileDoesNotExist($zipPath);
+                } else {
+                    $this->assertSame($existing, ZipFile::readEntriesFromFile($zipPath));
+                }
+            }
+        }
+    }
+
+    public function test_create_keeps_the_old_archive_when_a_source_cannot_be_added(): void {
+        $zipPath = $this->tempDir . DIRECTORY_SEPARATOR . 'export.zip';
+        ZipFile::create([$this->createTempFile('a.txt', 'A')], $zipPath);
+        $folder = $this->tempDir . DIRECTORY_SEPARATOR . 'ordner';
+        Folder::create($folder);
+
+        try {
+            ZipFile::create([$this->createTempFile('b.txt', 'B'), $folder], $zipPath);
+            $this->fail('Exception erwartet.');
+        } catch (Exception) {
+            $this->assertSame(['a.txt' => 'A'], ZipFile::readEntriesFromFile($zipPath));
+        }
+    }
+
+    public function test_create_from_directory_leaves_out_its_own_archive(): void {
+        $source = $this->tempDir . DIRECTORY_SEPARATOR . 'quelle';
+        Folder::create($source);
+        file_put_contents($source . '/a.txt', 'A');
+
+        ZipFile::createFromDirectory($source, $source . '/archiv.zip');
+        ZipFile::createFromDirectory($source, $source . '/archiv.zip');
+
+        $this->assertSame(['a.txt' => 'A'], ZipFile::readEntriesFromFile($source . '/archiv.zip'));
+    }
+
+    /**
+     * Setzt Angaben zum einzigen Eintrag in beiden Kopfsätzen des Archivs.
+     *
+     * @param array{crc?: int, size?: int} $fields
+     */
+    private function withDeclared(string $archive, array $fields): string {
+        $central = strpos($archive, "PK\x01\x02");
+        $this->assertIsInt($central);
+        foreach ($fields as $field => $value) {
+            [$localOffset, $centralOffset] = $field === 'crc' ? [14, 16] : [22, 24];
+            $archive = substr_replace($archive, pack('V', $value), $localOffset, 4);
+            $archive = substr_replace($archive, pack('V', $value), $central + $centralOffset, 4);
+        }
+
+        return $archive;
+    }
+
+    /**
+     * Der Kopf eines Archivs ist eine Behauptung: Stimmt sie nicht, sähe ein Virenscanner
+     * oder ein anderes Programm einen anderen Inhalt als der Aufrufer.
+     *
+     * @param array{crc?: int, size?: int} $declared
+     */
+    #[TestWith([['size' => 10]])]
+    #[TestWith([['size' => 5001]])]
+    #[TestWith([['crc' => 0]])]
+    public function test_entry_that_differs_from_its_header_is_refused(array $declared): void {
+        $content = str_repeat('0123456789', 500);
+        $archive = $this->buildRawZipBinary(['daten.txt' => $content]);
+        $this->assertSame(['daten.txt' => $content], ZipFile::readEntries($archive));
+        $file = $this->createTempFile('manipuliert.zip', $this->withDeclared($archive, $declared));
+        $target = $this->tempDir . DIRECTORY_SEPARATOR . 'ziel';
+
+        $readers = [
+            fn () => ZipFile::readEntries($this->readFile($file), 10, 10000),
+            fn () => ZipFile::readEntriesFromFile($file),
+            fn () => ZipFile::extract($file, $target, false),
+        ];
+        foreach ($readers as $reader) {
+            try {
+                $reader();
+                $this->fail('Exception erwartet.');
+            } catch (DocumentLimitExceededException $e) {
+                $this->fail($e->getMessage());
+            } catch (Exception $e) {
+                $this->assertStringContainsString('Fehler beim Lesen von Eintrag 1', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->tree($target));
+    }
+
     public function test_extract_skips_entries_rejected_by_the_filter(): void {
         $this->skipIfNoZipExtension();
 

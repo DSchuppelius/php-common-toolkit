@@ -170,6 +170,65 @@ class OfficeHelperHardeningTest extends BaseTestCase {
         $this->assertNotSame($current, $templatePath->invoke(null, $hardening . "\n<item/>"), 'Eine geaenderte Haertung darf keine aeltere Vorlage weiterbenutzen.');
     }
 
+    /**
+     * Legt eine Vorlage zu einer eigenen Haertung ab, damit die echte Vorlage unberuehrt bleibt.
+     *
+     * @return array{string, string} Haertung und Vorlagenpfad
+     */
+    private function plantTemplate(int $mode): array {
+        $hardening = $this->hardening() . "\n" . '<item oor:path="/probe-' . bin2hex(random_bytes(4)) . '"/>';
+        $template = (new ReflectionMethod(OfficeHelper::class, 'templatePath'))->invoke(null, $hardening);
+        $this->assertIsString($template);
+        mkdir($template . '/user/basic', 0700, true);
+        file_put_contents($template . '/user/registrymodifications.xcu', $this->wrap('<item oor:path="/fremd"/>'));
+        file_put_contents($template . '/user/basic/Fremd.xba', 'x');
+        chmod($template, $mode);
+
+        return [$hardening, $template];
+    }
+
+    /** Der Pfad im gemeinsamen Temp-Ordner ist vorhersagbar; auch ein anderer Benutzer koennte ihn vorab belegen. */
+    public function test_nur_die_eigene_geschlossene_vorlage_wird_benutzt(): void {
+        if (Platform::isWindows()) {
+            $this->markTestSkipped('Windows kennt keine Unix-Rechte.');
+        }
+        $profileTemplate = new ReflectionMethod(OfficeHelper::class, 'profileTemplate');
+        $createProfileDir = new ReflectionMethod(OfficeHelper::class, 'createProfileDir');
+        $unavailable = new ReflectionProperty(OfficeHelper::class, 'templateUnavailable');
+
+        [$hardening, $template] = $this->plantTemplate(0700);
+        try {
+            $this->assertSame($template, $profileTemplate->invoke(null, $hardening));
+
+            // Derselbe Inhalt hinter einem Link: Ziel und Link koennten verschiedenen Benutzern gehoeren.
+            rename($template, $this->dir . '/vorlage');
+            symlink($this->dir . '/vorlage', $template);
+            $this->assertNull($profileTemplate->invoke(null, $hardening));
+        } finally {
+            is_link($template) ? unlink($template) : $this->removeDir($template);
+        }
+
+        foreach ([0777, 0755, 0710] as $mode) {
+            $unavailable->setValue(null, false);
+            [$hardening, $template] = $this->plantTemplate($mode);
+            $profile = null;
+            try {
+                $this->assertNull($profileTemplate->invoke(null, $hardening), decoct($mode));
+
+                $profile = $createProfileDir->invoke(null, $hardening);
+                $this->assertIsString($profile);
+                $this->assertFileDoesNotExist($profile . '/user/basic/Fremd.xba');
+                $this->assertStringNotContainsString('/fremd', $this->readFile($profile . '/user/registrymodifications.xcu'));
+                $this->assertFileExists($template . '/user/basic/Fremd.xba', 'Fremdes wird nicht geloescht.');
+            } finally {
+                $this->removeDir($template);
+                if (is_string($profile)) {
+                    $this->removeDir($profile);
+                }
+            }
+        }
+    }
+
     public function test_aufruf_startet_mit_schaltern_und_gehaertetem_profil(): void {
         if (Platform::isWindows()) {
             $this->markTestSkipped('Die Attrappe ist ein sh-Skript; der Test laeuft nur unter Unix.');

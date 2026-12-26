@@ -3,6 +3,7 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\Data\CryptoHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class CryptoHelperTest extends BaseTestCase {
@@ -126,6 +127,81 @@ class CryptoHelperTest extends BaseTestCase {
 
         $this->expectException(\InvalidArgumentException::class);
         CryptoHelper::decrypt($encrypted, $this->testKey);
+    }
+
+    /**
+     * Mit einer früheren Fassung erzeugte Chiffrate: Gespeicherte Daten müssen lesbar bleiben.
+     *
+     * @return array<string, array{string, int, string, string, string}>
+     */
+    public static function storedCiphertexts(): array {
+        return [
+            'aes-256-gcm' => ['aes-256-gcm', 32, 'J9OhisUkCiWVnqDj9edwG3RdQubJAZK70YL5yR3J8XPQ+rnCZF/5', 'ZKYWqgn/TJWTXZHN', '06l3pIsjUiXfvJyHonUtoA=='],
+            'aes-192-gcm' => ['aes-192-gcm', 24, '2iI9nOEQzYiptlPhpTVrdZ0i9C13DYGps72fjsvt5huqjtUlKYjK', 'qQ3yWswhTuFlgTG/', 'GjZD0O/0WCHAN825S3Qozg=='],
+            'aes-128-gcm' => ['aes-128-gcm', 16, 'ISWnz816IN/H+OLZHDeJK00PaVa0uY1+HkPhyH94fGkIxNvaOlfO', 'awnHNXCxnSCFZnJc', 'g4PA33TTZh0BlW1kO4+Tpg=='],
+            'aes-256-cbc' => ['aes-256-cbc', 32, 'GCKCDxAUMCHV7+8r3hRacwjIzLbke3Tr0XGwGNIyiaYaHwvCAjght0RWyv8xgcYW', 'fS9S3J6XgeExX1v4MnNurQ==', '0wweYOoZWuzRVPi4x0odb4ujJNMRqiIgELPuJalL+NM='],
+        ];
+    }
+
+    #[DataProvider('storedCiphertexts')]
+    public function test_stored_ciphertexts_stay_readable(string $algorithm, int $keyLength, string $ciphertext, string $iv, string $tag): void {
+        $key = substr('fester-Testschluessel-0123456789abcdef', 0, $keyLength);
+
+        $this->assertSame(
+            'Altbestand: Grüße, 100,00 EUR|Zeile 2',
+            CryptoHelper::decrypt(['ciphertext' => $ciphertext, 'iv' => $iv, 'tag' => $tag, 'algorithm' => $algorithm], $key),
+        );
+    }
+
+    /**
+     * Endet der erste Block auf das Trennzeichen der MAC-Eingabe, ließe er sich in das
+     * IV-Feld verschieben: gleiche Prüfsumme, aber ein vorn gekürzter Klartext.
+     */
+    public function test_cbc_rejects_ciphertext_moved_into_the_iv(): void {
+        do {
+            $encrypted = CryptoHelper::encrypt('Empfänger A;Betrag 100,00;Verwendungszweck', $this->testKey, 'aes-256-cbc');
+            $ciphertext = (string) base64_decode($encrypted['ciphertext'], true);
+        } while ($ciphertext[15] !== '|');
+
+        $forged = $encrypted;
+        $forged['iv'] = base64_encode(base64_decode($encrypted['iv'], true) . '|' . substr($ciphertext, 0, 15));
+        $forged['ciphertext'] = base64_encode(substr($ciphertext, 16));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('IV');
+        CryptoHelper::decrypt($forged, $this->testKey);
+    }
+
+    /** "0" ist ein Wert, kein fehlender Text. */
+    public function test_zero_is_not_empty(): void {
+        $this->assertSame('0', CryptoHelper::decrypt(CryptoHelper::encrypt('0', $this->testKey), $this->testKey));
+        $this->assertTrue(CryptoHelper::verifyHash('0', CryptoHelper::secureHash('0')));
+        $this->assertTrue(CryptoHelper::verifyHash('Daten', CryptoHelper::secureHash('Daten', '0')));
+        $this->assertSame(CryptoHelper::secureHash('Daten', '0'), CryptoHelper::secureHash('Daten', '0'));
+        $this->assertSame(base64_encode(hash_hmac('sha256', '0', '0', true)), CryptoHelper::createHmac('0', '0'));
+
+        $pair = CryptoHelper::generateRsaKeyPair();
+        $this->assertSame('0', CryptoHelper::rsaDecrypt(CryptoHelper::rsaEncrypt('0', $pair['public_key']), $pair['private_key']));
+        $this->assertTrue(CryptoHelper::rsaVerify('0', CryptoHelper::rsaSign('0', $pair['private_key']), $pair['public_key']));
+    }
+
+    public function test_empty_values_are_still_refused(): void {
+        $attempts = [
+            fn () => CryptoHelper::encrypt('', $this->testKey),
+            static fn () => CryptoHelper::secureHash(''),
+            static fn () => CryptoHelper::createHmac('', 'k'),
+            static fn () => CryptoHelper::createHmac('d', ''),
+            static fn () => CryptoHelper::rsaEncrypt('', 'k'),
+            static fn () => CryptoHelper::rsaSign('', 'k'),
+        ];
+        foreach ($attempts as $attempt) {
+            try {
+                $attempt();
+                $this->fail('InvalidArgumentException erwartet.');
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString('leer', $e->getMessage());
+            }
+        }
     }
 
     public function test_gcm_rejects_downgrade_to_cbc(): void {

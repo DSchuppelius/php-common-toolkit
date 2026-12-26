@@ -10,7 +10,7 @@
 
 namespace Tests\Helper;
 
-use CommonToolkit\Helper\FileSystem\File;
+use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\LoggerRegistry;
 use Psr\Log\AbstractLogger;
 use Stringable;
@@ -217,6 +217,22 @@ class FileDownloadTest extends BaseTestCase {
         } finally {
             stream_wrapper_restore('http');
             InMemoryHttpStreamWrapper::$failOpen = false;
+        }
+    }
+
+    /** So trennt ein Aufrufer Pfade aus fremden Daten von Adressen, ohne dass eine Anfrage hinausgeht. */
+    public function test_path_checks_refuse_a_url_without_requesting_it(): void {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $this->assertIsResource($server);
+        $url = 'http://' . stream_socket_get_name($server, false) . '/geheim.txt';
+
+        try {
+            $this->assertFalse(File::isFile($url));
+            $this->assertFalse(File::exists($url));
+            $this->assertNull(Folder::resolveWithin($this->tmpDir, $url));
+            $this->assertFalse(@stream_socket_accept($server, 0.0), 'Es darf keine Verbindung ankommen.');
+        } finally {
+            fclose($server);
         }
     }
 

@@ -28,6 +28,7 @@ class TiffFileTest extends BaseTestCase {
     private string $testFile;
 
     protected function setUp(): void {
+        parent::setUp();
         $samplesDir = realpath(__DIR__ . '/../../.samples');
         if ($samplesDir === false) {
             self::fail('.samples-Verzeichnis nicht gefunden');
@@ -49,9 +50,7 @@ class TiffFileTest extends BaseTestCase {
     /** Kopiert eine Fixture aus .samples in das Arbeitsverzeichnis und liefert den neuen Pfad. */
     private function copyFixture(string $name): string {
         $source = $this->samplesDir . '/' . $name;
-        if (!File::exists($source)) {
-            $this->markTestSkipped("Fixture $name nicht gefunden");
-        }
+        $this->assertFileExists($source);
         $target = $this->workDir . '/' . $name;
         File::copy($source, $target);
 
@@ -82,6 +81,20 @@ class TiffFileTest extends BaseTestCase {
         $this->assertFileExists($tiffFile);
         $this->assertEquals('image/tiff', File::mimeType($tiffFile));
         $this->assertSame($this->workDir, dirname($tiffFile), 'repair() arbeitet nur im Arbeitsverzeichnis');
+    }
+
+    /** Der Punkt im Ordnernamen gehört nicht zur Endung der Datei. */
+    public function test_repair_names_a_tiff_without_extension_in_its_own_folder(): void {
+        $folder = $this->workDir . '/org.5';
+        mkdir($folder);
+        $source = $this->copyFixture('MergeFile_1.tif');
+        rename($source, $folder . '/scan0001');
+
+        $this->assertSame($folder . '/scan0001.tif', TifFile::repair($folder . '/scan0001'));
+
+        $this->assertFileEquals($this->samplesDir . '/MergeFile_1.tif', $folder . '/scan0001.tif');
+        $this->assertFileDoesNotExist($folder . '/scan0001');
+        $this->assertFileDoesNotExist($this->workDir . '/org.tif');
     }
 
     public function test_convert_to_pdf(): void {

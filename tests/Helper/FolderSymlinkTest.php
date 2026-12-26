@@ -11,6 +11,8 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\FileSystem\{Files, Folder};
+use CommonToolkit\Helper\FileSystem\FileTypes\ZipFile;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Contracts\BaseTestCase;
 
@@ -191,5 +193,85 @@ class FolderSymlinkTest extends BaseTestCase {
         sort($files);
 
         $this->assertSame([$this->base . '/work/link/keep.txt', $this->base . '/work/sub/own.txt'], $files);
+    }
+
+    /** @return list<string> Relative Pfade aller Einträge, Verzeichnisse mit "/" am Ende. */
+    private function tree(string $directory): array {
+        $paths = [...array_map(static fn (string $path): string => $path . '/', Folder::get($directory, true)), ...Files::get($directory, true)];
+        sort($paths);
+
+        return array_map(static fn (string $path): string => substr($path, strlen($directory) + 1), $paths);
+    }
+
+    public function test_copy_leaves_out_links_by_default(): void {
+        symlink($this->base . '/outside', $this->base . '/work/ordnerlink');
+        symlink($this->base . '/outside/keep.txt', $this->base . '/work/sub/dateilink');
+        symlink($this->base . '/nirgends', $this->base . '/work/leer');
+
+        Folder::copy($this->base . '/work', $this->base . '/kopie', true);
+        $this->assertSame(['sub/', 'sub/own.txt'], $this->tree($this->base . '/kopie'));
+
+        Folder::copy($this->base . '/work', $this->base . '/flach');
+        $this->assertSame(['sub/'], $this->tree($this->base . '/flach'));
+    }
+
+    public function test_copy_of_a_linked_directory_copies_its_content(): void {
+        symlink($this->base . '/outside', $this->base . '/work/link');
+
+        Folder::copy($this->base . '/work/link', $this->base . '/kopie', true);
+
+        $this->assertSame(['keep.txt'], $this->tree($this->base . '/kopie'));
+    }
+
+    public function test_copy_follows_links_on_request_and_survives_cycles(): void {
+        symlink($this->base . '/outside', $this->base . '/work/ordnerlink');
+        symlink($this->base . '/outside/keep.txt', $this->base . '/work/dateilink');
+        symlink($this->base . '/work', $this->base . '/outside/zurueck');
+        // Führt über die Quelle hinaus zum Ziel der Kopie.
+        symlink($this->base, $this->base . '/work/sub/oben');
+
+        Folder::copy($this->base . '/work', $this->base . '/kopie', true, true);
+
+        $this->assertSame(
+            ['dateilink', 'ordnerlink/', 'ordnerlink/keep.txt', 'sub/', 'sub/oben/', 'sub/oben/outside/', 'sub/oben/outside/keep.txt', 'sub/own.txt'],
+            $this->tree($this->base . '/kopie'),
+        );
+        $this->assertFalse(is_link($this->base . '/kopie/dateilink'));
+        $this->assertSame('wichtig', $this->readFile($this->base . '/kopie/dateilink'));
+    }
+
+    #[TestWith(['work/sicherung'])]
+    #[TestWith(['work/sub/sicherung'])]
+    #[TestWith(['work/sub'])]
+    #[TestWith(['link/sicherung'])]
+    public function test_copy_refuses_a_target_inside_its_source(string $target): void {
+        symlink($this->base . '/work', $this->base . '/link');
+
+        try {
+            Folder::copy($this->base . '/work', $this->base . '/' . $target, true);
+            $this->fail('InvalidArgumentException erwartet.');
+        } catch (InvalidArgumentException) {
+            $this->assertSame(['sub/', 'sub/own.txt'], $this->tree($this->base . '/work'));
+        }
+    }
+
+    public function test_copy_into_a_neighbour_with_the_same_prefix(): void {
+        Folder::copy($this->base . '/work', $this->base . '/work2', true);
+
+        $this->assertSame(['sub/', 'sub/own.txt'], $this->tree($this->base . '/work2'));
+    }
+
+    public function test_archive_leaves_out_file_links_by_default(): void {
+        symlink($this->base . '/outside/keep.txt', $this->base . '/work/dateilink');
+        symlink($this->base . '/outside', $this->base . '/work/ordnerlink');
+        $archive = $this->base . '/archiv.zip';
+
+        ZipFile::createFromDirectory($this->base . '/work', $archive);
+        $this->assertSame(['sub/own.txt' => 'eigene Datei'], ZipFile::readEntriesFromFile($archive));
+
+        ZipFile::createFromDirectory($this->base . '/work', $archive, null, true);
+        $entries = ZipFile::readEntriesFromFile($archive);
+        ksort($entries);
+        $this->assertSame(['dateilink' => 'wichtig', 'ordnerlink/keep.txt' => 'wichtig', 'sub/own.txt' => 'eigene Datei'], $entries);
     }
 }

@@ -13,7 +13,7 @@ namespace Tests\Helper;
 use CommonToolkit\Helper\Data\StringHelper;
 use CommonToolkit\Helper\FileSystem\{File, Folder};
 use ERRORToolkit\Exceptions\FileSystem\FileNotFoundException;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\{DataProvider, TestWith};
 use Tests\Contracts\BaseTestCase;
 
 class FileTest extends BaseTestCase {
@@ -147,7 +147,20 @@ class FileTest extends BaseTestCase {
 
     public function test_line_count(): void {
         file_put_contents($this->testFile, "line1\nline2\nline3\n");
-        $this->assertEquals(4, File::lineCount($this->testFile));
+        $this->assertEquals(3, File::lineCount($this->testFile));
+    }
+
+    #[TestWith(['', 0, 0])]
+    #[TestWith(["\n", 1, 0])]
+    #[TestWith(['a', 1, 1])]
+    #[TestWith(["a\nb", 2, 2])]
+    #[TestWith(["a\nb\n", 2, 2])]
+    #[TestWith(["a\r\n\r\nb\r\n", 3, 2])]
+    public function test_line_count_ends_with_the_last_line(string $content, int $all, int $filled): void {
+        file_put_contents($this->testFile, $content);
+
+        $this->assertSame($all, File::lineCount($this->testFile));
+        $this->assertSame($filled, File::lineCount($this->testFile, true));
     }
 
     public function test_char_count(): void {
