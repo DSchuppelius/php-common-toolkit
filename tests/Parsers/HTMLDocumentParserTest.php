@@ -15,6 +15,7 @@ namespace Tests\Parsers;
 use CommonToolkit\Entities\HTML\{Document, Element};
 use CommonToolkit\Exceptions\Parsers\DocumentLimitExceededException;
 use CommonToolkit\Parsers\HTMLDocumentParser;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class HTMLDocumentParserTest extends BaseTestCase {
@@ -311,5 +312,75 @@ HTML;
         $this->assertNotNull($parsed);
         $this->assertSame('vorher mitte nachher', $parsed->withClass('x')->getText());
         $this->assertSame('mitte', $parsed->withContent(null)->appendChildren([])->getText());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function mixedContent(): array {
+        return [
+            'Text um ein Element' => ['<p>Login bei <b>Ihrer</b> Bank</p>'],
+            'Leerraum zwischen Inline-Elementen' => ['<p><b>Login</b> <i>hier</i></p>'],
+            'Leerraum am Rand eines Inline-Elements' => ['<p>Guten<b> <i>Tag</i></b></p>'],
+            'verschachtelt' => ['<div>a <span>b <i> c </i>d</span><br>e</div>'],
+            'maskierte Zeichen' => ['<p>1 &lt; 2 &amp; <b>3 &gt; 2</b> &amp;lt;</p>'],
+            'Skript unter einem Element' => ['<div>vor <script>if (a && b < c) x("&lt;");</script> nach</div>'],
+            'Stil unter einem Element' => ['<div><style>a > b { content: "&"; }</style></div>'],
+        ];
+    }
+
+    #[DataProvider('mixedContent')]
+    public function test_rendering_keeps_mixed_content(string $html): void {
+        $this->assertSame($html, HTMLDocumentParser::parseElement($html)?->render());
+    }
+
+    /** Einrückung im Mischinhalt wäre sichtbarer Leerraum. */
+    public function test_mixed_content_is_not_indented(): void {
+        $element = HTMLDocumentParser::parseElement('<div><p>Er<b>i</b><span><i>k</i></span>a</p></div>');
+
+        $this->assertSame("<div>\n  <p>Er<b>i</b><span><i>k</i></span>a</p>\n</div>\n", $element?->render(true));
+    }
+
+    public function test_document_rendering_keeps_text_directly_in_the_body(): void {
+        $document = HTMLDocumentParser::parseString('<html><body>Guten Tag, <b>Erika</b> &amp; Max<p>Text</p></body></html>');
+
+        $this->assertStringContainsString('Guten Tag, <b>Erika</b> &amp; Max<p>Text</p>', $document->render(false));
+        $this->assertStringContainsString('Guten Tag, <b>Erika</b> &amp; Max<p>Text</p>', $document->render());
+        $this->assertSame(['b', 'p'], array_map(static fn (Element $element): string => $element->getTag(), $document->getBody()));
+    }
+
+    public function test_changing_a_mixed_element_keeps_its_text(): void {
+        $element = HTMLDocumentParser::parseElement('<p>vorher <b>mitte</b> nachher</p>');
+        $this->assertNotNull($element);
+
+        $changed = $element->withClass('x')->withChild(Element::create('i', '!'))->appendChildren([Element::create('u', '?')]);
+        $this->assertSame('<p class="x">vorher <b>mitte</b> nachher<i>!</i><u>?</u></p>', $changed->render());
+        $this->assertSame('vorher mitte nachher!?', $changed->getText());
+        $this->assertSame('<p>vorher <b>mitte</b> nachher</p>', $element->render());
+
+        $built = Element::create('p', 'Text ')->withChild(Element::create('b', 'fett'));
+        $this->assertSame('<p>Text <b>fett</b></p>', $built->render());
+        $this->assertSame('Text fett', $built->getText());
+        $this->assertSame('Text ', $built->getContent());
+
+        $nodes = Element::withNodes('p', ['a ', Element::create('b', 'b'), ' <c>'], ['id' => 'x']);
+        $this->assertSame('<p id="x">a <b>b</b> &lt;c&gt;</p>', $nodes->render());
+        $this->assertSame(['a ', 'b', ' <c>'], array_map(static fn (Element|string $node): string => is_string($node) ? $node : $node->getText(), $nodes->getNodes()));
+        $this->assertNull($nodes->getContent());
+        $this->assertCount(1, $nodes->getChildren());
+    }
+
+    public function test_indentation_of_the_source_is_not_content(): void {
+        $list = HTMLDocumentParser::parseElement("<ul>\n  <li>eins</li>\n  <li>zwei</li>\n</ul>");
+
+        $this->assertNotNull($list);
+        $this->assertSame('<ul><li>eins</li><li>zwei</li></ul>', $list->render());
+        $this->assertSame("<ul>\n  <li>eins</li>\n  <li>zwei</li>\n</ul>\n", $list->render(true));
+        $this->assertCount(2, $list->getNodes());
+    }
+
+    public function test_extract_text_leaves_out_code_and_separates_blocks(): void {
+        $html = '<html><head><title>Titel</title><style>.x{}</style></head><body><p>Zahlüng</p><p>an <b>Er</b>ika</p>'
+            . '<script>var a = 1;</script><template>Vorlage</template>eins<br>zwei<ul><li>a</li><li>b</li></ul></body></html>';
+
+        $this->assertSame("Titel\nZahlüng\nan Erika\neins\nzwei\na\nb", HTMLDocumentParser::extractText($html));
     }
 }

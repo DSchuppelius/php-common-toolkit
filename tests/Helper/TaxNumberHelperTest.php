@@ -11,6 +11,7 @@
 namespace Tests\Helper;
 
 use CommonToolkit\Helper\Data\TaxNumberHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class TaxNumberHelperTest extends BaseTestCase {
@@ -19,15 +20,15 @@ class TaxNumberHelperTest extends BaseTestCase {
     // ========================================
 
     public function test_is_id_nr_with_valid_format(): void {
-        // Gültige IdNr-Formate (11 Ziffern, mindestens eine doppelt)
+        // Gültige IdNr-Formate (11 Ziffern, in den ersten zehn genau eine mehrfach)
         $this->assertTrue(TaxNumberHelper::isIdNr('86095742719')); // Beispiel mit Prüfziffer
-        $this->assertTrue(TaxNumberHelper::isIdNr('12312345678')); // 1 und 3 doppelt
+        $this->assertTrue(TaxNumberHelper::isIdNr('12314567890')); // 1 doppelt
     }
 
     public function test_is_id_nr_with_spaces(): void {
         // Mit Leerzeichen formatiert
         $this->assertTrue(TaxNumberHelper::isIdNr('86 095 742 719'));
-        $this->assertTrue(TaxNumberHelper::isIdNr('12 312 345 678'));
+        $this->assertTrue(TaxNumberHelper::isIdNr('12 314 567 890'));
     }
 
     public function test_is_id_nr_with_invalid_format(): void {
@@ -170,10 +171,7 @@ class TaxNumberHelperTest extends BaseTestCase {
     // ========================================
 
     public function test_to_unified_format_with_valid_input(): void {
-        // 10-stellige StNr aus NRW
-        $result = TaxNumberHelper::toUnifiedFormat('1234567890', 'NW');
-        $this->assertNotNull($result);
-        $this->assertEquals(13, strlen($result));
+        $this->assertSame('5133081508159', TaxNumberHelper::toUnifiedFormat('133/8150/8159', 'NW'));
     }
 
     public function test_to_unified_format_with_invalid_state(): void {
@@ -184,5 +182,67 @@ class TaxNumberHelperTest extends BaseTestCase {
     public function test_to_unified_format_with_invalid_length(): void {
         $result = TaxNumberHelper::toUnifiedFormat('12345', 'NW');
         $this->assertNull($result);
+    }
+
+    /**
+     * Beispiele aus „Prüfung der Steuer- und Steueridentifikationsnummer“ (ELSTER).
+     *
+     * @return array<string, array{string, string, string}>
+     */
+    public static function officialStNrs(): array {
+        return [
+            'Baden-Württemberg' => ['BW', '66815/08156', '2866081508156'],
+            'Bayern' => ['BY', '198/815/08152', '9198081508152'],
+            'Berlin' => ['BE', '97/815/08154', '1197081508154'],
+            'Brandenburg' => ['BB', '098/815/08157', '3098081508157'],
+            'Bremen' => ['HB', '97 123 01233', '2497012301233'],
+            'Hamburg' => ['HH', '93/815/08150', '2293081508150'],
+            'Hessen' => ['HE', '053 815 08158', '2653081508158'],
+            'Mecklenburg-Vorpommern' => ['MV', '098/815/08157', '4098081508157'],
+            'Niedersachsen' => ['NI', '88/815/08158', '2388081508158'],
+            'Nordrhein-Westfalen' => ['NW', '400/8150/8159', '5400081508159'],
+            'Rheinland-Pfalz' => ['RP', '99/815/08152', '2799081508152'],
+            'Saarland' => ['SL', '096/815/08187', '1096081508187'],
+            'Sachsen' => ['SN', '248/815/08156', '3248081508156'],
+            'Sachsen-Anhalt' => ['ST', '198/815/08152', '3198081508152'],
+            'Schleswig-Holstein' => ['SH', '38/815/08154', '2138081508154'],
+            'Thüringen' => ['TH', '198/815/08152', '4198081508152'],
+        ];
+    }
+
+    #[DataProvider('officialStNrs')]
+    public function test_to_unified_format_follows_the_official_schema(string $state, string $stNr, string $unified): void {
+        $this->assertSame($unified, TaxNumberHelper::toUnifiedFormat($stNr, $state));
+        $this->assertSame($unified, TaxNumberHelper::toUnifiedFormat($unified, $state));
+        $this->assertTrue(TaxNumberHelper::isUnifiedStNr($unified));
+    }
+
+    public function test_to_unified_format_rejects_numbers_of_another_shape(): void {
+        $this->assertNull(TaxNumberHelper::toUnifiedFormat('1234567890', 'NW'), 'Nordrhein-Westfalen schreibt 11 Stellen');
+        $this->assertNull(TaxNumberHelper::toUnifiedFormat('198/815/08152', 'BE'), 'Berlin schreibt 10 Stellen');
+        $this->assertNull(TaxNumberHelper::toUnifiedFormat('153 815 08158', 'HE'), 'Hessen beginnt elfstellig mit 0');
+        $this->assertNull(TaxNumberHelper::toUnifiedFormat('9198081508152', 'BE'), 'Nummer eines anderen Landes');
+        $this->assertNull(TaxNumberHelper::toUnifiedFormat('9198181508152', 'BY'), 'fünfte Stelle ist nicht 0');
+    }
+
+    public function test_hessian_number_without_leading_zero(): void {
+        $this->assertSame('2653081508158', TaxNumberHelper::toUnifiedFormat('53/815/08158', 'HE'));
+    }
+
+    public function test_the_fifth_digit_of_a_unified_number_is_zero(): void {
+        $this->assertFalse(TaxNumberHelper::isUnifiedStNr('1102181508150'));
+    }
+
+    public function test_exactly_one_digit_of_an_id_nr_repeats(): void {
+        foreach (['86095742719', '47036892816', '65929970489', '57549285017', '25768131411'] as $idNr) {
+            $this->assertTrue(TaxNumberHelper::validateIdNr($idNr), $idNr);
+        }
+
+        $this->assertFalse(TaxNumberHelper::isIdNr('11223344553'), 'fünf Ziffern doppelt');
+        $this->assertFalse(TaxNumberHelper::isIdNr('12312345678'), 'drei Ziffern doppelt');
+        $this->assertFalse(TaxNumberHelper::isIdNr('11112345678'), 'eine Ziffer vierfach');
+        $this->assertFalse(TaxNumberHelper::isIdNr('11123456780'), 'drei gleiche Ziffern hintereinander');
+        $this->assertFalse(TaxNumberHelper::isIdNr('12345678901'), 'keine Ziffer doppelt');
+        $this->assertTrue(TaxNumberHelper::isIdNr('11213456780'), 'eine Ziffer dreifach');
     }
 }

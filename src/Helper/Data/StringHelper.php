@@ -1783,6 +1783,7 @@ class StringHelper {
      * Kürzt einen Text auf eine maximale Länge und fügt optional ein Suffix hinzu.
      *
      * Für einfaches Kürzen ohne Suffix: truncate($text, $length, '')
+     * Ist neben dem Suffix kein Platz für Text, entfällt es: truncate('abcdef', 3) => 'abc'.
      *
      * @param string|null $text Der zu kürzende Text (null wird als leerer String behandelt).
      * @param int $maxLength Die maximale Länge des Textes (inkl. Suffix).
@@ -1797,9 +1798,14 @@ class StringHelper {
             $text = trim($text);
         }
 
-        return mb_strlen($text) > $maxLength
-            ? mb_substr($text, 0, $maxLength - mb_strlen($suffix)) . $suffix
-            : $text;
+        $maxLength = max(0, $maxLength);
+        if (mb_strlen($text) <= $maxLength) {
+            return $text;
+        }
+
+        $textLength = $maxLength - mb_strlen($suffix);
+
+        return $textLength > 0 ? mb_substr($text, 0, $textLength) . $suffix : mb_substr($text, 0, $maxLength);
     }
 
     /**
@@ -2260,11 +2266,15 @@ class StringHelper {
      * Ermittelt den typisierten Wert eines Strings.
      * Priorität: Unix-Timestamp -> Integer -> Float -> Boolean -> DateTime -> String
      *
+     * Eine Rufnummer mit Landesvorwahl ("+4930123456") bleibt String.
+     *
      * @param string $value Der zu typisierende String
      * @param CountryCode $country Das Land für länder-spezifische Formatinterpretation
+     * @param bool $detectTimestamps Zehnstellige Zahlen als Unix-Timestamp lesen; bei Spalten mit Konto-,
+     *                               Kunden- oder Belegnummern abschalten
      * @return mixed Der typisierte Wert
      */
-    public static function parseToTypedValue(string $value, CountryCode $country = CountryCode::Germany): mixed {
+    public static function parseToTypedValue(string $value, CountryCode $country = CountryCode::Germany, bool $detectTimestamps = true): mixed {
         if ($value === '') {
             return $value;
         }
@@ -2275,7 +2285,7 @@ class StringHelper {
         $trimmed = CSV\StringHelper::stripExcelTextPrefix($trimmed);
 
         // Spezialfall: Unix Timestamps (10 Stellen) als DateTime erkennen
-        if (ctype_digit($trimmed) && strlen($trimmed) === 10) {
+        if ($detectTimestamps && ctype_digit($trimmed) && strlen($trimmed) === 10) {
             $timestamp = (int) $trimmed;
             if ($timestamp > 946684800 && $timestamp < 2147483647) { // 2000-2038
                 $dateTime = DateTimeImmutable::createFromFormat('U', $trimmed);
@@ -2283,6 +2293,11 @@ class StringHelper {
                     return $dateTime;
                 }
             }
+        }
+
+        // Als Zahl verlöre eine Rufnummer das "+" der Landesvorwahl.
+        if (preg_match('/^\+\d{7,15}$/D', $trimmed) === 1) {
+            return $trimmed;
         }
 
         // Deutsche/europäische Zahlenformatierung: Punkt als Tausendertrennzeichen erkennen
@@ -3024,6 +3039,10 @@ class StringHelper {
             if (trim($word) === '') {
                 if ($currentLine !== '' && mb_strlen($currentLine) + mb_strlen($word) <= $width) {
                     $currentLine .= $word;
+                } elseif ($currentLine !== '') {
+                    // Der Leerraum trennt trotzdem: Ohne Umbruch klebte das nächste Wort am vorigen.
+                    $lines[] = rtrim($currentLine);
+                    $currentLine = '';
                 }
                 continue;
             }

@@ -199,4 +199,39 @@ class EmailHelperTest extends BaseTestCase {
         $this->assertTrue(EmailHelper::isFreeEmailProvider('person@GMX.COM'));
         $this->assertFalse(EmailHelper::isFreeEmailProvider('person@beispiel-gmbh.de'));
     }
+
+    // ========================================
+    // Umlaut-Domains
+    // ========================================
+
+    public function test_international_domains_are_valid(): void {
+        foreach (['info@müller-elektro.example', 'Info@MÜLLER.example', 'info@xn--mller-kva.example', 'info@пример.рф'] as $email) {
+            $this->assertTrue(EmailHelper::isEmail($email), $email);
+            $this->assertTrue(EmailHelper::validateEmail($email), $email);
+        }
+        $this->assertSame('müller.example', EmailHelper::extractDomain('info@müller.example'));
+    }
+
+    public function test_domains_that_only_look_international_are_rejected(): void {
+        $emails = [
+            'vollbreite Zeichen' => 'info@ｅxample.com',
+            'unsichtbares Zeichen' => "info@exa\u{200B}mple.com",
+            'weiches Trennzeichen' => "info@exa\u{00AD}mple.com",
+            'Ideografischer Punkt' => 'info@example。com',
+            'Leerzeichen' => 'info@mü ller.de',
+            'Zeilenumbruch' => "info@müller.de\n",
+            'ungültiges UTF-8' => "info@m\xFCller.de",
+            'Bindestrich am Rand' => 'info@-müller.de',
+            'Umlaut vor dem @' => 'jürgen@example.com',
+        ];
+        foreach ($emails as $name => $email) {
+            $this->assertFalse(EmailHelper::isEmail($email), $name);
+            $this->assertFalse(EmailHelper::validateEmail($email), $name);
+        }
+    }
+
+    public function test_mask_without_visible_characters(): void {
+        $this->assertSame('*****@example.com', EmailHelper::mask('abcde@example.com', 0));
+        $this->assertSame('*****@example.com', EmailHelper::mask('abcde@example.com', -1));
+    }
 }

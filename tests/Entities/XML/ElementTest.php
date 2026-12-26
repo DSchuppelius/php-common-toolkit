@@ -12,7 +12,10 @@ declare(strict_types=1);
 
 namespace Tests\Entities\XML;
 
+use CommonToolkit\Contracts\Interfaces\XML\XmlElementInterface;
 use CommonToolkit\Entities\XML\{Attribute, Element};
+use DOMDocument;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class ElementTest extends TestCase {
@@ -151,5 +154,58 @@ class ElementTest extends TestCase {
         $this->assertSame(2, $parent->countChildrenByName('item'));
         $this->assertSame(1, $parent->countChildrenByName('other'));
         $this->assertSame(0, $parent->countChildrenByName('unknown'));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function mixedContent(): array {
+        return [
+            'Text um ein Element' => ['<p>Text <b>fett</b> Rest</p>'],
+            'Leerraum am Rand der Kind-Elemente' => ['<p>Das <b>ist </b>wichtig<i> </i>und <b> neu</b></p>'],
+            'verschachtelt' => ['<p>a <s><b>b</b> <i>c</i></s> d</p>'],
+            'maskierte Zeichen' => ['<p>1 &lt; 2 <b>&amp;</b> 3</p>'],
+            'mit Namensraum' => ['<x:p xmlns:x="urn:test">a<x:b n="1">b</x:b>c</x:p>'],
+        ];
+    }
+
+    #[DataProvider('mixedContent')]
+    public function test_mixed_content_survives(string $xml): void {
+        $this->assertSame($xml, self::parse($xml)->toString());
+    }
+
+    public function test_mixed_content_is_readable(): void {
+        $element = self::parse("<p>Text <b> fett </b><![CDATA[<Rest>]]>\n</p>");
+
+        $this->assertNull($element->getValue());
+        $this->assertSame("Text  fett <Rest>\n", $element->getTextContent());
+        $this->assertSame(['Text ', 'b', '<Rest>', "\n"], array_map(static fn (XmlElementInterface|string $node): string => is_string($node) ? $node : $node->getName(), $element->getNodes()));
+        $child = $element->getFirstChildByName('b');
+        $this->assertSame('fett', $child?->getValue());
+        $this->assertSame('fett', $child->getTextContent());
+    }
+
+    public function test_changing_a_mixed_element_keeps_its_text(): void {
+        $element = self::parse('<p>a<b>b</b>c</p>');
+        $changed = $element->withAttribute(new Attribute('id', '1'))->withChild(Element::simple('i', 'd'))->withChildren([Element::simple('u', 'e')]);
+
+        $this->assertSame('<p id="1">a<b>b</b>c<i>d</i><u>e</u></p>', $changed->toString());
+        $this->assertSame('abcde', $changed->getTextContent());
+        $this->assertSame('<p>neu<b>b</b></p>', $element->withValue('neu')->toString());
+        $this->assertSame('<p>vor<b/></p>', Element::simple('p', 'vor')->withChild(Element::simple('b'))->toString());
+        $this->assertSame('<p>a<b/>c</p>', Element::withNodes('p', ['a', Element::simple('b'), 'c'])->toString());
+    }
+
+    public function test_elements_without_mixed_content_stay_the_same(): void {
+        $element = self::parse("<a>\n  <b> x </b>\n  <c/>\n</a>");
+
+        $this->assertNull($element->getValue());
+        $this->assertSame('x', $element->getTextContent());
+        $this->assertSame("<a>\n  <b>x</b>\n  <c/>\n</a>", $element->toString());
+    }
+
+    private static function parse(string $xml): Element {
+        $document = new DOMDocument;
+        $document->loadXML($xml);
+
+        return Element::fromDomElement($document->documentElement ?? self::fail('kein XML'));
     }
 }

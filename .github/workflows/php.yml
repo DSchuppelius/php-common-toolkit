@@ -33,6 +33,11 @@ jobs:
     - name: Run install-dependencies.sh
       run: bash installscript/install-dependencies.sh --strict
 
+    # Optional, daher nicht im Skript; ohne qpdf ueberspraengen sich die Tests
+    # zum Ver- und Entschluesseln von PDF-Dateien.
+    - name: Install qpdf
+      run: sudo apt-get install -y qpdf
+
     - name: Validate composer.json and composer.lock
       run: composer validate --strict
 
@@ -65,6 +70,40 @@ jobs:
 
     - name: Static analysis (PHPStan)
       run: composer run-script lint
+
+    - name: Run test suite
+      run: composer run-script test
+
+  # Das Lock steht wegen PHP 8.2 auf symfony/process 7. Anwendungen auf neuerem
+  # PHP laden 8; der Shell-Helfer stuetzt sich auf dessen Ausnahmen und Abbruch.
+  symfony-process-8:
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    name: Tests mit symfony/process 8
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+    - name: Set up PHP
+      uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+      with:
+        php-version: '8.5'
+
+    - name: Run install-dependencies.sh
+      run: bash installscript/install-dependencies.sh --strict
+
+    # Optional, daher nicht im Skript; ohne qpdf ueberspraengen sich die Tests
+    # zum Ver- und Entschluesseln von PDF-Dateien.
+    - name: Install qpdf
+      run: sudo apt-get install -y qpdf
+
+    - name: Install dependencies with symfony/process 8
+      run: |
+        composer config --unset platform.php
+        composer update symfony/process --with "symfony/process:^8.0" --prefer-dist --no-progress --no-interaction
 
     - name: Run test suite
       run: composer run-script test

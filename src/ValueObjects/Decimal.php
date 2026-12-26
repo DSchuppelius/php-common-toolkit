@@ -69,7 +69,8 @@ final class Decimal implements JsonSerializable, Stringable {
      * Erzeugt einen Dezimalwert aus einem Dezimal-String oder einer Ganzzahl.
      *
      * Akzeptiert deutsche/US-Formate ("1.234,56", "1,234.56", "1234.56") via
-     * {@see NumberHelper::normalizeDecimalStringOrNull()}. Nicht deutbare
+     * {@see NumberHelper::normalizeDecimalStringOrNull()}, ohne das Soll-/Haben-
+     * Kennzeichen aus Kontoauszügen ("10 s" ist keine Zahl). Nicht deutbare
      * Eingaben werfen eine Exception — sie werden niemals still zu 0.
      *
      * @param string|int       $value   Wert (Dezimal-String oder Ganzzahl).
@@ -79,7 +80,7 @@ final class Decimal implements JsonSerializable, Stringable {
      * @throws InvalidArgumentException Bei nicht deutbarer Eingabe oder negativer Skala.
      */
     public static function of(string|int $value, ?int $scale = null, RoundingMode $mode = RoundingMode::HalfUp, ?CountryCode $country = null): self {
-        $canonical = NumberHelper::normalizeDecimalStringOrNull((string) $value, $country);
+        $canonical = NumberHelper::normalizeDecimalStringOrNull((string) $value, $country, false);
         if ($canonical === null) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Ungültiger Dezimalwert: '$value'");
         }
@@ -97,7 +98,7 @@ final class Decimal implements JsonSerializable, Stringable {
             return null;
         }
 
-        $canonical = NumberHelper::normalizeDecimalStringOrNull((string) $value, $country);
+        $canonical = NumberHelper::normalizeDecimalStringOrNull((string) $value, $country, false);
         if ($canonical === null) {
             return null;
         }

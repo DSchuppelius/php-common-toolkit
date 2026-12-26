@@ -17,7 +17,9 @@ use CommonToolkit\Entities\CSV\{DataLine, HeaderLine};
 use CommonToolkit\Entities\CSV\Document;
 use CommonToolkit\Generators\CSV\CSVGenerator;
 use CommonToolkit\Helper\Data\CSV\StringHelper;
+use CommonToolkit\Helper\FileSystem\File;
 use CommonToolkit\Parsers\CSVDocumentParser;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
@@ -92,5 +94,50 @@ class DocumentEncodeModeTest extends BaseTestCase {
 
         $this->assertSame([['Text' => 'Peter\'s "Eck"', 'Menge' => '2']], $doc->toAssoc());
         $this->assertStringEndsWith('"Peter\'s ""Eck""";2', $doc->toString(';', '"'));
+    }
+
+    /** @param list<list<string>> $rows */
+    private static function document(array $rows): Document {
+        return new Document(new HeaderLine(['=Name', 'Betrag'], ';'), array_map(static fn (array $row): DataLine => new DataLine($row, ';'), $rows), ';');
+    }
+
+    public function test_formulas_are_written_as_text_on_request(): void {
+        $document = self::document([['=HYPERLINK("https://beispiel.test";"x")', '-5,00'], ['=1', '@SUM(A1)'], ['Müller', '+1']]);
+        $plain = "=Name;Betrag\n\"=HYPERLINK(\"\"https://beispiel.test\"\";\"\"x\"\")\";-5,00\n=1;@SUM(A1)\nMüller;+1";
+        $guarded = "'=Name;Betrag\n\"'=HYPERLINK(\"\"https://beispiel.test\"\";\"\"x\"\")\";'-5,00\n'=1;'@SUM(A1)\nMüller;'+1";
+        $generator = new CSVGenerator;
+
+        $this->assertSame($plain, $document->toString());
+        $this->assertSame($guarded, $generator->generate($document, guardFormulaInjection: true));
+        $this->assertSame("\xEF\xBB\xBF" . $guarded, $generator->generateWithBom($document, guardFormulaInjection: true));
+        // Vorzeichen von Beträgen bleiben mit eigener Liste stehen.
+        $this->assertStringContainsString(";-5,00\n'=1;'@SUM(A1)\nMüller;+1", $generator->generate($document, guardFormulaInjection: true, formulaPrefixes: ['=', '@']));
+    }
+
+    public function test_a_document_carries_its_formula_guard(): void {
+        $document = self::document([['=1+1', '-5,00']]);
+        $document->setGuardFormulaInjection(true, ['=']);
+
+        $this->assertTrue($document->getGuardFormulaInjection());
+        $this->assertSame("'=Name;Betrag\n'=1+1;-5,00", $document->toString());
+        $this->assertSame("'=Name;Betrag\n'=1+1;-5,00", $document->sliceRows(0, 1)->toString());
+        $this->assertSame("=Name;Betrag\n=1+1;-5,00", (new CSVGenerator)->generate($document, guardFormulaInjection: false));
+
+        $path = sys_get_temp_dir() . '/ctk_csv_guard_' . uniqid() . '.csv';
+        try {
+            $document->toFile($path, withBom: false);
+            $this->assertSame("'=Name;Betrag\n'=1+1;-5,00", File::read($path));
+        } finally {
+            File::tryDelete($path);
+        }
+    }
+
+    /** Die Wiedergabe des gelesenen Quotings ändert keine Werte und kann nichts entschärfen. */
+    public function test_the_guard_needs_encoded_values(): void {
+        $document = self::document([['=1+1', '1']]);
+        $document->setGuardFormulaInjection(true);
+
+        $this->expectException(InvalidArgumentException::class);
+        $document->toString(encodeValues: false);
     }
 }

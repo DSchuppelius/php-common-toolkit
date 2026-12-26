@@ -69,7 +69,7 @@ final class CheckDigitHelper {
     }
 
     private static function isAlphanumeric(string $value): bool {
-        return preg_match('/^[0-9A-Za-z]+$/', $value) === 1;
+        return preg_match('/^[0-9A-Za-z]+$/D', $value) === 1;
     }
 
     private static function assertAlphanumeric(string $value): void {

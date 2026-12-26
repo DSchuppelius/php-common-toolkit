@@ -37,6 +37,9 @@ class CryptoHelper extends HelperAbstract {
     /** @var int Standard-IV-Länge */
     private const IV_LENGTH = 12;
 
+    /** @var int IV-Länge im CBC-Mode (Blockgröße von AES) */
+    private const CBC_IV_LENGTH = 16;
+
     /** @var array<string> Erlaubte Verschlüsselungsalgorithmen */
     private const ALLOWED_CIPHERS = ['aes-256-gcm', 'aes-256-cbc', 'aes-192-gcm', 'aes-128-gcm'];
 
@@ -54,7 +57,7 @@ class CryptoHelper extends HelperAbstract {
      */
     public static function encrypt(string $plaintext, string $key, string $cipher = self::DEFAULT_CIPHER): array {
         try {
-            if (empty($plaintext)) {
+            if ($plaintext === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'Plaintext darf nicht leer sein');
             }
 
@@ -74,7 +77,7 @@ class CryptoHelper extends HelperAbstract {
             }
 
             // IV generieren
-            $ivLength = $cipher === 'aes-256-cbc' ? 16 : self::IV_LENGTH;
+            $ivLength = $cipher === 'aes-256-cbc' ? self::CBC_IV_LENGTH : self::IV_LENGTH;
             $iv = random_bytes($ivLength);
 
             $tag = null;
@@ -164,6 +167,13 @@ class CryptoHelper extends HelperAbstract {
                 // Algorithmus-Downgrade.
                 if (empty($encryptedData['tag'])) {
                     self::logErrorAndThrow(InvalidArgumentException::class, 'Authentication Tag fehlt — unauthentifizierter Ciphertext wird abgelehnt');
+                }
+
+                // Erst die feste IV-Länge macht die MAC-Eingabe algorithm|iv|ciphertext
+                // eindeutig: Sonst ließen sich Blöcke, die auf "|" enden, unbemerkt
+                // vom Chiffrat in das IV-Feld verschieben.
+                if (strlen($iv) !== self::CBC_IV_LENGTH) {
+                    self::logErrorAndThrow(InvalidArgumentException::class, 'Ungültige IV-Länge für ' . $cipher);
                 }
 
                 $tag = base64_decode($encryptedData['tag'], true);
@@ -320,16 +330,17 @@ class CryptoHelper extends HelperAbstract {
      */
     public static function secureHash(string $data, string $salt = '', HashAlgorithm|string $algorithm = HashAlgorithm::SHA256): array {
         try {
-            if (empty($data)) {
+            if ($data === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'Zu hashende Daten dürfen nicht leer sein');
             }
 
             $algorithm = self::resolveCryptographicAlgorithm($algorithm);
 
-            if (empty($salt)) {
+            if ($salt === '') {
                 $salt = random_bytes(32);
             } else {
-                $salt = base64_decode($salt, true) ?: $salt;
+                $decoded = base64_decode($salt, true);
+                $salt = $decoded === false || $decoded === '' ? $salt : $decoded;
             }
 
             $hash = hash($algorithm, $data . $salt, true);
@@ -389,11 +400,11 @@ class CryptoHelper extends HelperAbstract {
      */
     public static function createHmac(string $data, string $key, HashAlgorithm|string $algorithm = HashAlgorithm::SHA256): string {
         try {
-            if (empty($data)) {
+            if ($data === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'Zu signierende Daten dürfen nicht leer sein');
             }
 
-            if (empty($key)) {
+            if ($key === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'HMAC-Schlüssel darf nicht leer sein');
             }
 
@@ -506,7 +517,7 @@ class CryptoHelper extends HelperAbstract {
      */
     public static function rsaEncrypt(string $data, string $publicKey): string {
         try {
-            if (empty($data)) {
+            if ($data === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'Zu verschlüsselnde Daten dürfen nicht leer sein');
             }
 
@@ -569,7 +580,7 @@ class CryptoHelper extends HelperAbstract {
      */
     public static function rsaSign(string $data, string $privateKey, string $algorithm = 'SHA256'): string {
         try {
-            if (empty($data)) {
+            if ($data === '') {
                 self::logErrorAndThrow(InvalidArgumentException::class, 'Zu signierende Daten dürfen nicht leer sein');
             }
 

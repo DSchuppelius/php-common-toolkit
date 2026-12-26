@@ -90,7 +90,8 @@ class EmailHelper {
     /**
      * Prüft, ob eine E-Mail-Adresse ein gültiges Format hat.
      *
-     * Verwendet PHP's filter_var mit FILTER_VALIDATE_EMAIL.
+     * Verwendet PHP's filter_var mit FILTER_VALIDATE_EMAIL. Umlaut-Domains
+     * ("info@müller.example") gelten; im lokalen Teil sind nur ASCII-Zeichen erlaubt.
      *
      * @param string|null $email Die zu prüfende E-Mail-Adresse.
      * @return bool True, wenn das Format gültig ist.
@@ -100,12 +101,28 @@ class EmailHelper {
             return false;
         }
 
-        // Grundlegende Formatprüfung
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            return false;
+        $ascii = self::withAsciiDomain($email);
+
+        return $ascii !== null && filter_var($ascii, FILTER_VALIDATE_EMAIL) !== false;
+    }
+
+    /**
+     * Adresse mit der Domain in ASCII-Form ("info@xn--mller-kva.example"); null, wenn
+     * die Domain keine gültige internationale Domain ist.
+     */
+    private static function withAsciiDomain(string $email): ?string {
+        $domain = substr((string) strrchr($email, '@'), 1);
+        if (mb_check_encoding($domain, 'ASCII')) {
+            return $email;
         }
 
-        return true;
+        // UTS #46 bildet auch vollbreite und unsichtbare Zeichen auf gewöhnliche ab. Gültig
+        // ist nur, was schon so dasteht; sonst sähen zwei verschiedene Adressen gleich aus.
+        if (DomainHelper::toUnicode($domain) !== mb_strtolower($domain, 'UTF-8')) {
+            return null;
+        }
+
+        return substr($email, 0, -strlen($domain)) . DomainHelper::normalize($domain);
     }
 
     /**
@@ -120,7 +137,7 @@ class EmailHelper {
             return false;
         }
 
-        $email = self::normalize($email);
+        $email = self::withAsciiDomain(self::normalize($email)) ?? '';
 
         // Prüfe auf ungültige Zeichen im lokalen Teil
         $parts = explode('@', $email);
@@ -268,7 +285,7 @@ class EmailHelper {
      * Generiert eine maskierte Version der E-Mail-Adresse für die Anzeige.
      *
      * @param string $email Die zu maskierende E-Mail-Adresse.
-     * @param int $showChars Anzahl der sichtbaren Zeichen am Anfang/Ende des lokalen Teils.
+     * @param int $showChars Anzahl der sichtbaren Zeichen am Anfang/Ende des lokalen Teils (0 = keine).
      * @return string Die maskierte E-Mail (z.B. "jo***hn@example.com").
      */
     public static function mask(string $email, int $showChars = 2): string {
@@ -281,6 +298,9 @@ class EmailHelper {
         $domain = $parts[1];
 
         $length = strlen($localPart);
+        if ($showChars <= 0) {
+            return str_repeat('*', $length) . '@' . $domain;
+        }
 
         if ($length <= $showChars * 2) {
             // Zu kurz zum Maskieren
@@ -384,7 +404,7 @@ class EmailHelper {
         }
 
         // Gültiges Domain-Format
-        return preg_match('/^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/', $domain) === 1;
+        return preg_match('/^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)*\.(?:[a-zA-Z]{2,}|xn--[a-zA-Z0-9\-]+)$/D', $domain) === 1;
     }
 
     /**

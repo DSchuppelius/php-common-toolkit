@@ -13,6 +13,7 @@ namespace Tests\Helper;
 use CommonToolkit\Enums\RoundingMode;
 use CommonToolkit\Helper\Data\NumberHelper;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Contracts\BaseTestCase;
 
@@ -283,5 +284,52 @@ class NumberHelperPreciseTest extends BaseTestCase {
         $this->assertEquals('3.7', NumberHelper::maxOfPrecise(['1.2', '-2.5', '3.7']));
         $this->assertNull(NumberHelper::minOfPrecise([]));
         $this->assertNull(NumberHelper::maxOfPrecise([]));
+    }
+
+    #[DataProvider('unreadableOperands')]
+    public function test_an_unreadable_operand_is_refused_instead_of_counted_as_zero(string $method, string $value): void {
+        $this->expectException(\ValueError::class);
+        NumberHelper::{$method}($value);
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function unreadableOperands(): array {
+        return [
+            'deutsche Schreibweise' => ['roundPrecise', '1,50'],
+            'leer' => ['roundPrecise', ''],
+            'Absolutwert' => ['absPrecise', '1,50'],
+            'Negation' => ['negatePrecise', 'abc'],
+            'Vorzeichen' => ['signPrecise', '-1,50'],
+            'Nullprüfung' => ['isZeroPrecise', 'abc'],
+        ];
+    }
+
+    /** @return array<string, array{string, list<int>|int}> */
+    public static function allocations(): array {
+        return ['nach Gewichten' => ['allocate', [1, 1]], 'gleichmäßig' => ['allocateEvenly', 2]];
+    }
+
+    /** @param list<int>|int $weights */
+    #[DataProvider('allocations')]
+    public function test_allocate_refuses_an_unreadable_total(string $method, array|int $weights): void {
+        $this->expectException(\ValueError::class);
+        NumberHelper::{$method}('100,50', $weights);
+    }
+
+    /** Sehr kleine und sehr große floats schreibt PHP mit Exponent, bcmath liest das nicht. */
+    public function test_floats_in_exponent_notation_are_summed(): void {
+        $this->assertSame('1.00001', NumberHelper::sumPrecise([0.00001, 1], 5));
+        $this->assertSame('1.0000', NumberHelper::sumPrecise([0.00001, 1], 4, RoundingMode::HalfUp));
+        $this->assertSame('0.99999', NumberHelper::subtractAllPrecise([1, 0.00001], 5));
+        $this->assertSame('0.99999', NumberHelper::subtractAllPrecise([1, 0.00001], 5, RoundingMode::HalfUp));
+        $this->assertSame('1000000000000000000001', NumberHelper::sumPrecise([1e21, 1]));
+        $this->assertSame(['a' => '0.50', 'b' => '0.50'], NumberHelper::allocate('1.00', ['a' => 0.00001, 'b' => 0.00001]));
+    }
+
+    public function test_the_debit_credit_suffix_can_be_switched_off(): void {
+        $this->assertSame('-123.45', NumberHelper::normalizeDecimalStringOrNull('123,45 S'));
+        $this->assertNull(NumberHelper::normalizeDecimalStringOrNull('123,45 S', null, false));
+        $this->assertNull(NumberHelper::normalizeDecimalStringOrNull('123,45H', null, false));
+        $this->assertSame('-123.45', NumberHelper::normalizeDecimalStringOrNull('123,45-', null, false));
     }
 }

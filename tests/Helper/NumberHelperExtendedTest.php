@@ -12,6 +12,7 @@ namespace Tests\Helper;
 
 use CommonToolkit\Enums\{CurrencyCode, PercentileMethod};
 use CommonToolkit\Helper\Data\NumberHelper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
 class NumberHelperExtendedTest extends BaseTestCase {
@@ -188,5 +189,25 @@ class NumberHelperExtendedTest extends BaseTestCase {
         $lease = NumberHelper::amortizationSchedule('30000', '3', 36, 12, '10000');
         $this->assertSame('10000.00', $lease[35]['balance']);
         $this->assertSame('20000.00', array_reduce($lease, static fn (string $sum, array $row): string => bcadd($sum, $row['principal'], 2), '0'));
+    }
+
+    /** @return array<string, array{int, string}> */
+    public static function largeNumbers(): array {
+        return [
+            'größte Milliardenzahl' => [999_000_000_000, 'neunhundertneunundneunzig Milliarden'],
+            'eine Billion' => [1_000_000_000_000, 'eine Billion'],
+            'fünf Billionen' => [5_000_000_000_000, 'fünf Billionen'],
+            'einundzwanzig Billionen' => [21_000_000_000_001, 'einundzwanzig Billionen eins'],
+            'Billiarden' => [2_000_000_000_000_000, 'zwei Billiarden'],
+            'eine Billiarde' => [1_000_000_000_000_000, 'eine Billiarde'],
+            'Trillionen' => [3_001_000_000_000_000_000, 'drei Trillionen eine Billiarde'],
+            'größte Zahl' => [PHP_INT_MAX, 'neun Trillionen zweihundertdreiundzwanzig Billiarden dreihundertzweiundsiebzig Billionen sechsunddreißig Milliarden achthundertvierundfünfzig Millionen siebenhundertfünfundsiebzigtausendachthundertsieben'],
+            'kleinste Zahl' => [PHP_INT_MIN, 'minus neun Trillionen zweihundertdreiundzwanzig Billiarden dreihundertzweiundsiebzig Billionen sechsunddreißig Milliarden achthundertvierundfünfzig Millionen siebenhundertfünfundsiebzigtausendachthundertacht'],
+        ];
+    }
+
+    #[DataProvider('largeNumbers')]
+    public function test_to_words_covers_the_integer_range(int $number, string $words): void {
+        $this->assertSame($words, NumberHelper::toWords($number));
     }
 }

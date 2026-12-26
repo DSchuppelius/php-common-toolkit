@@ -270,4 +270,8 @@ class PhoneNumberHelperTest extends BaseTestCase {
             $this->assertTrue(PhoneNumberHelper::isPhoneNumber($phone), $phone);
         }
     }
+
+    public function test_a_trailing_line_break_is_no_e164(): void {
+        $this->assertFalse(PhoneNumberHelper::isE164("+4930123456\n"));
+    }
 }

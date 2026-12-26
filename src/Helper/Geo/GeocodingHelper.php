@@ -29,7 +29,13 @@ use ERRORToolkit\Traits\ErrorLog;
  *         'user_agent' => 'MyApp/1.0 (+https://example.org)',
  *     ]);
  *
- * Erkannte Schlüssel: url, rate_limit, rate_limit_interval, user_agent, timeout, language.
+ * Erkannte Schlüssel: url, rate_limit, rate_limit_interval, user_agent, timeout, language,
+ * cache_file.
+ *
+ * Aufgelöste Koordinaten merkt sich der Prozess. Über Prozesse hinweg geschieht das nur
+ * mit `cache_file`: Die Datei enthält Standortdaten und bestimmt, welche Orte die Klasse
+ * nennt. Sie gehört deshalb in ein Verzeichnis, in das nur der eigene Nutzer schreibt,
+ * nicht in das gemeinsame Temp-Verzeichnis; geschrieben wird sie mit den Rechten 0600.
  */
 final class GeocodingHelper {
     use ErrorLog;
@@ -37,7 +43,7 @@ final class GeocodingHelper {
     /**
      * Cache für bereits aufgelöste Koordinaten
      *
-     * @var array<string, mixed>
+     * @var array<array-key, array<string, string>>
      */
     private static array $cache = [];
 
@@ -58,8 +64,11 @@ final class GeocodingHelper {
      */
     private static array $overrides = [];
 
-    /** Cache-Datei (persistenter Cache) */
-    private static ?string $cacheFile = null;
+    /** Cache-Datei dieser Konfiguration schon gelesen? */
+    private static bool $cacheLoaded = false;
+
+    /** Felder einer Adresse, aus denen {@see formatPlace()} den Ort bildet; mehr wird nicht aufbewahrt. */
+    private const ADDRESS_FIELDS = ['city', 'town', 'village', 'municipality', 'suburb', 'county', 'state', 'road', 'house_number'];
 
     /** Default-Werte (öffentliches Nominatim) */
     private const DEFAULTS = [
@@ -69,13 +78,14 @@ final class GeocodingHelper {
         'user_agent' => 'php-common-toolkit/1.0 (+https://github.com/Daniel-Jorg-Schuppelius/php-common-toolkit)',
         'timeout' => 5,
         'language' => 'de',
+        'cache_file' => null,
     ];
 
     /**
      * Injiziert Konfigurations-Overrides (z.B. aus einer App-Config gelesen).
      * Nur bekannte Schlüssel werden übernommen; unbekannte werden ignoriert.
      *
-     * @param array<string, mixed> $overrides Teilmenge von url/rate_limit/rate_limit_interval/user_agent/timeout/language
+     * @param array<string, mixed> $overrides Teilmenge von url/rate_limit/rate_limit_interval/user_agent/timeout/language/cache_file
      */
     public static function configure(array $overrides): void {
         $filtered = [];
@@ -86,6 +96,7 @@ final class GeocodingHelper {
         }
         self::$overrides = $filtered;
         self::$config = null; // Neuauflösung erzwingen
+        self::$cacheLoaded = false;
 
         if (isset($filtered['url']) && $filtered['url'] !== self::DEFAULTS['url']) {
             self::logDebug('Nominatim: Eigener Server konfiguriert', ['url' => $filtered['url']]);
@@ -171,15 +182,16 @@ final class GeocodingHelper {
             }
 
             $data = JsonHelper::decode($response, true);
-            if (!$data || !isset($data['address'])) {
+            $address = is_array($data) ? self::addressFields($data['address'] ?? null) : null;
+            if ($address === null) {
                 return null;
             }
 
             // In Cache speichern
-            self::$cache[$cacheKey] = $data['address'];
+            self::$cache[$cacheKey] = $address;
             self::savePersistentCache();
 
-            return self::formatPlace($data['address'], $shortFormat);
+            return self::formatPlace($address, $shortFormat);
         } catch (\Throwable $e) {
             self::logDebug('Geocoding error: ' . $e->getMessage());
             return null;
@@ -199,6 +211,22 @@ final class GeocodingHelper {
             $results[$idx] = self::reverseGeocode($coord['lat'], $coord['lng'], $shortFormat);
         }
         return $results;
+    }
+
+    /**
+     * Übernimmt aus fremden Daten (Antwort des Servers, Cache-Datei) nur die benötigten
+     * Felder mit Textwert. Null, wenn keine Adresse da ist oder keines ihrer Felder Text enthält.
+     *
+     * @return array<string, string>|null
+     */
+    private static function addressFields(mixed $address): ?array {
+        if (!is_array($address)) {
+            return null;
+        }
+
+        $texts = array_filter($address, is_string(...));
+
+        return $texts === [] && $address !== [] ? null : array_intersect_key($texts, array_flip(self::ADDRESS_FIELDS));
     }
 
     /**
@@ -250,66 +278,80 @@ final class GeocodingHelper {
         return $parts ? implode(', ', $parts) : 'Unbekannt';
     }
 
+    /** Pfad der Cache-Datei oder null, wenn keine konfiguriert ist. */
+    private static function cacheFile(): ?string {
+        $file = self::loadConfig()['cache_file'];
+
+        return is_string($file) && $file !== '' ? $file : null;
+    }
+
     /**
      * Lädt persistenten Cache aus Datei.
      */
     private static function loadPersistentCache(): void {
-        if (self::$cacheFile !== null) {
-            return; // Bereits geladen
+        $file = self::cacheFile();
+        if (self::$cacheLoaded || $file === null) {
+            return;
+        }
+        self::$cacheLoaded = true;
+
+        if (!file_exists($file)) {
+            return;
         }
 
-        self::$cacheFile = sys_get_temp_dir() . '/commontoolkit_geocache.json';
+        try {
+            $data = JsonHelper::decode(File::read($file), true);
+        } catch (\Throwable) {
+            self::logDebug('Geocache konnte nicht geladen werden');
 
-        if (file_exists(self::$cacheFile)) {
-            try {
-                $content = File::read(self::$cacheFile);
-                $data = JsonHelper::decode($content, true);
-                if (is_array($data)) {
-                    self::$cache = array_merge($data, self::$cache);
-                    self::logDebug('Geocache loaded', ['entries' => count($data)]);
-                }
-            } catch (\Throwable) {
-                self::logDebug('Geocache konnte nicht geladen werden');
+            return;
+        }
+
+        foreach (is_array($data) ? $data : [] as $key => $address) {
+            $address = self::addressFields($address);
+            if ($address !== null) {
+                self::$cache[$key] ??= $address;
             }
         }
+        self::logDebug('Geocache loaded', ['entries' => count(self::$cache)]);
     }
 
     /**
      * Speichert Cache persistent.
      */
     private static function savePersistentCache(): void {
-        if (self::$cacheFile === null) {
-            return;
-        }
-
         // Begrenze Cache-Größe (max 10.000 Einträge)
         if (count(self::$cache) > 10000) {
             self::$cache = array_slice(self::$cache, -5000, null, true);
         }
 
+        $file = self::cacheFile();
+        if ($file === null) {
+            return;
+        }
+
         try {
-            File::write(
-                self::$cacheFile,
-                JsonHelper::encode(self::$cache, JSON_UNESCAPED_UNICODE)
-            );
+            File::write($file, JsonHelper::encode(self::$cache, JSON_UNESCAPED_UNICODE), 0600, atomic: true);
         } catch (\Throwable) {
             self::logDebug('Geocache konnte nicht gespeichert werden');
         }
     }
 
     /**
-     * Leert den Cache (für Tests).
+     * Leert den Cache und löscht die konfigurierte Cache-Datei.
      */
     public static function clearCache(): void {
         self::$cache = [];
-        if (self::$cacheFile && file_exists(self::$cacheFile)) {
+        self::$cacheLoaded = false;
+
+        $file = self::cacheFile();
+        if ($file !== null && file_exists($file)) {
             try {
-                File::delete(self::$cacheFile);
+                File::delete($file);
             } catch (\Throwable) {
                 // Ignorieren – Cache-Datei ist nicht kritisch
             }
         }
-        self::$cacheFile = null;
     }
 
     /**
@@ -318,6 +360,7 @@ final class GeocodingHelper {
     public static function resetConfig(): void {
         self::$config = null;
         self::$overrides = [];
+        self::$cacheLoaded = false;
     }
 
     /**

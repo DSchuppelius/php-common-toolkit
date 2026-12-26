@@ -108,7 +108,7 @@ class PhoneNumberHelper {
         }
 
         // E.164: +[Ländervorwahl][Nummer], min 7 Ziffern (z.B. +1234567), max 15 Ziffern
-        return preg_match('/^\+[1-9][0-9]{6,14}$/', $phone) === 1;
+        return preg_match('/^\+[1-9][0-9]{6,14}$/D', $phone) === 1;
     }
 
     /**

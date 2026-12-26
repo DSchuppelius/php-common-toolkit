@@ -37,6 +37,8 @@ class TifFile extends ConfiguredHelperAbstract {
      * und Endung - eine Datei, die sich nur als TIFF/JPEG ausgibt, wird so nicht
      * als anderes Format (Zeichen-, Skript- oder Dokumentsprache) gelesen.
      *
+     * Scheitert die Umwandlung, liegt die Datei unveraendert unter ihrem bisherigen Namen.
+     *
      * @param string $file Der Pfad zur TIFF-Datei.
      * @param bool $forceRepair Gibt an, ob die Reparatur erzwungen werden soll.
      * @return string Der reparierte Dateiname.
@@ -49,25 +51,11 @@ class TifFile extends ConfiguredHelperAbstract {
         if ($mimeType === 'image/jpeg' && preg_match(self::FILE_EXTENSION_PATTERN, $file)) {
             $newFilename = preg_replace(self::FILE_EXTENSION_PATTERN, ".jpg", $file) ?? $file;
 
-            // Das Kommando liest [OUTPUT] (die umbenannte Quelle) und schreibt [INPUT] (den urspruenglichen Namen).
-            $command = self::getConfiguredCommand("tiffconvert", ["[OUTPUT]" => self::CODER_JPEG . $newFilename, "[INPUT]" => $file]);
-            if (empty($command)) {
-                self::logErrorAndThrow(Exception::class, "ImageMagick wurde nicht konfiguriert oder ist nicht installiert.");
-            }
-
-            File::rename($file, $newFilename);
-
-            if (Shell::executeShellCommand($command)) {
-                self::logInfo("TIFF-Datei erfolgreich von JPEG repariert: $newFilename");
-            } else {
-                self::logErrorAndThrow(Exception::class, "Fehler bei der Reparatur von TIFF nach JPEG: $newFilename");
-            }
-
-            File::delete($newFilename);
+            self::convertRenamed("tiffconvert", self::CODER_JPEG, $file, $newFilename);
 
             return $file;
         } elseif ($mimeType === 'image/tiff' && !preg_match(self::FILE_EXTENSION_PATTERN, $file)) {
-            $newFilename = preg_replace("/\.[^.]+$/", ".tif", $file) ?? $file;
+            $newFilename = File::changeExtension($file, 'tif');
             File::rename($file, $newFilename);
             return self::repair($newFilename);
         } elseif ($mimeType === 'image/tiff' && preg_match(self::FILE_EXTENSION_PATTERN, $file)) {
@@ -76,21 +64,7 @@ class TifFile extends ConfiguredHelperAbstract {
                 self::logNotice("Erzwinge Reparatur der TIFF-Datei: $file");
                 $newFilename = preg_replace(self::FILE_EXTENSION_PATTERN, ".original.tif", $file) ?? $file;
 
-                $command = self::getConfiguredCommand("tiffconvert-monochrome", ["[OUTPUT]" => self::CODER_TIFF . $newFilename, "[INPUT]" => $file]);
-                if (empty($command)) {
-                    self::logErrorAndThrow(Exception::class, "ImageMagick wurde nicht konfiguriert oder ist nicht installiert.");
-                }
-
-                File::rename($file, $newFilename);
-
-                self::logNotice("Erstelle monochrome Kopie der TIFF-Datei: $newFilename");
-                if (Shell::executeShellCommand($command)) {
-                    self::logInfo("TIFF-Datei erfolgreich repariert: $newFilename");
-                } else {
-                    self::logErrorAndThrow(Exception::class, "Fehler bei der Reparatur von TIFF: $newFilename");
-                }
-
-                File::delete($newFilename);
+                self::convertRenamed("tiffconvert-monochrome", self::CODER_TIFF, $file, $newFilename);
 
                 return $file;
             }
@@ -99,6 +73,38 @@ class TifFile extends ConfiguredHelperAbstract {
         }
 
         return $file;
+    }
+
+    /**
+     * Benennt die Quelle um und schreibt das umgewandelte Bild unter ihren bisherigen Namen.
+     * Gelingt das nicht, bekommt sie ihn zurueck: Der Aufrufer kennt keinen anderen.
+     *
+     * @throws Exception Wenn die Umwandlung scheitert.
+     */
+    private static function convertRenamed(string $commandName, string $coder, string $file, string $newFilename): void {
+        // Das Kommando liest [OUTPUT] (die umbenannte Quelle) und schreibt [INPUT] (den urspruenglichen Namen).
+        $command = self::getConfiguredCommand($commandName, ["[OUTPUT]" => $coder . $newFilename, "[INPUT]" => $file]);
+        if (empty($command)) {
+            self::logErrorAndThrow(Exception::class, "ImageMagick wurde nicht konfiguriert oder ist nicht installiert.");
+        }
+
+        File::rename($file, $newFilename);
+
+        $converted = false;
+        try {
+            $converted = Shell::executeShellCommand($command) && (File::trySize($file) ?? 0) > 0;
+        } finally {
+            if (!$converted) {
+                File::tryDelete($file);
+                File::tryRename($newFilename, $file);
+            }
+        }
+        if (!$converted) {
+            self::logErrorAndThrow(Exception::class, "Fehler bei der Reparatur der TIFF-Datei: $file");
+        }
+
+        self::logInfo("TIFF-Datei erfolgreich repariert: $file");
+        File::delete($newFilename);
     }
 
     /**

@@ -100,8 +100,8 @@ class WebLinkHelper {
             return false;
         }
 
-        $scheme = self::getScheme($url);
-        $allowedSchemes = $allowedSchemes ?? self::ALLOWED_SCHEMES;
+        $scheme = strtolower((string) self::getScheme($url));
+        $allowedSchemes = array_map(strtolower(...), $allowedSchemes ?? self::ALLOWED_SCHEMES);
 
         if (!in_array($scheme, $allowedSchemes, true)) {
             return self::logDebugAndReturn(false, "URL-Schema '$scheme' ist nicht erlaubt.");
@@ -133,7 +133,11 @@ class WebLinkHelper {
      * - Konvertiert Schema und Host zu Kleinbuchstaben
      * - Entfernt Standard-Ports (80 für HTTP, 443 für HTTPS)
      * - Entfernt trailing slashes (außer bei Root-Pfad)
-     * - Sortiert Query-Parameter alphabetisch
+     * - Sortiert Query-Parameter alphabetisch; Schreibweise und Wiederholungen bleiben
+     *
+     * Gedacht zum Vergleichen: Viele Server unterscheiden `/pfad` und `/pfad/`, zum
+     * Abrufen gehört deshalb die ursprüngliche URL. `mailto:`-Adressen behalten alles
+     * hinter dem Schema.
      *
      * @param string|null $url Die zu normalisierende URL.
      * @return string|null Die normalisierte URL oder null bei ungültiger URL.
@@ -150,7 +154,10 @@ class WebLinkHelper {
 
         // Schema und Host zu Kleinbuchstaben
         $scheme = isset($parts['scheme']) ? strtolower($parts['scheme']) : 'http';
-        $host = isset($parts['host']) ? strtolower($parts['host']) : '';
+        if (!isset($parts['host'])) {
+            return $scheme . substr($url, strlen($scheme));
+        }
+        $host = strtolower($parts['host']);
 
         // Port nur wenn nicht Standard
         $port = '';
@@ -181,18 +188,12 @@ class WebLinkHelper {
             $path = rtrim($path, '/');
         }
 
-        // Query-Parameter sortieren
-        $query = '';
-        if (isset($parts['query']) && $parts['query'] !== '') {
-            parse_str($parts['query'], $queryParams);
-            ksort($queryParams);
-            $query = '?' . http_build_query($queryParams);
-        }
+        // Die Sortierung ist stabil, gleichnamige Parameter behalten ihre Folge.
+        [, $query, $fragment] = self::splitReference($url);
+        $pairs = self::queryPairs($query);
+        usort($pairs, static fn (string $a, string $b): int => strcmp(self::queryPairName($a), self::queryPairName($b)));
 
-        // Fragment
-        $fragment = isset($parts['fragment']) ? '#' . $parts['fragment'] : '';
-
-        return $scheme . '://' . $userInfo . $host . $port . $path . $query . $fragment;
+        return self::withQueryPairs($scheme . '://' . $userInfo . $host . $port . $path, $pairs, $fragment);
     }
 
     /**
@@ -226,7 +227,12 @@ class WebLinkHelper {
     }
 
     /**
-     * Extrahiert die Domain (ohne Subdomain) einer URL.
+     * Extrahiert die registrierbare Domain (ohne Subdomain) einer URL nach der
+     * Public Suffix List ({@see DomainHelper::registrableDomain()}): `firma.co.at` für
+     * `www.firma.co.at`. Auch Plattformen wie `github.io` zählen dort als Suffix.
+     *
+     * Hosts ohne registrierbare Domain (`localhost`, IP-Adressen, `co.uk`) kommen
+     * unverändert zurück; die Schreibweise des Hosts bleibt.
      *
      * @param string|null $url Die URL.
      * @return string|null Die Domain oder null.
@@ -237,27 +243,13 @@ class WebLinkHelper {
             return null;
         }
 
-        // IP-Adresse direkt zurückgeben
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
+        // Unterstriche kommen in Subdomains vor, als Domainname sind sie ungültig.
+        $registrable = DomainHelper::registrableDomain(strtr($host, '_', 'x'));
+        if ($registrable === null) {
             return $host;
         }
 
-        $parts = explode('.', $host);
-        $count = count($parts);
-
-        if ($count < 2) {
-            return $host;
-        }
-
-        // Bekannte zweiteilige TLDs (co.uk, com.au, etc.)
-        $twoPartTlds = ['co.uk', 'com.au', 'co.nz', 'org.uk', 'com.br', 'co.jp'];
-        $lastTwo = $parts[$count - 2] . '.' . $parts[$count - 1];
-
-        if (in_array($lastTwo, $twoPartTlds, true) && $count >= 3) {
-            return $parts[$count - 3] . '.' . $lastTwo;
-        }
-
-        return $parts[$count - 2] . '.' . $parts[$count - 1];
+        return implode('.', array_slice(explode('.', rtrim($host, '.')), -substr_count($registrable, '.') - 1));
     }
 
     /**
@@ -267,14 +259,13 @@ class WebLinkHelper {
      * @return string|null Die Subdomain oder null.
      */
     public static function getSubdomain(?string $url): ?string {
-        $host = self::getHost($url);
         $domain = self::getDomain($url);
-
-        if ($host === null || $domain === null || $host === $domain) {
+        if ($domain === null) {
             return null;
         }
 
-        $subdomain = substr($host, 0, strlen($host) - strlen($domain) - 1);
+        $subdomain = substr(rtrim((string) self::getHost($url), '.'), 0, -strlen($domain) - 1);
+
         return $subdomain !== '' ? $subdomain : null;
     }
 
@@ -369,6 +360,10 @@ class WebLinkHelper {
     /**
      * Fügt Query-Parameter zu einer URL hinzu oder ersetzt sie.
      *
+     * Alle anderen Parameter bleiben Zeichen für Zeichen, wie sie sind. Ersetzte
+     * behalten ihre Stelle, neue kommen ans Ende der Query. Ein Name umfasst auch
+     * seine Feldform (`filter` auch `filter[x]`), null entfernt den Parameter.
+     *
      * @param string $url Die Basis-URL.
      * @param array<string, string|int|float|bool|null> $params Die hinzuzufügenden Parameter.
      * @param bool $replace Bei true werden existierende Parameter überschrieben.
@@ -379,37 +374,29 @@ class WebLinkHelper {
             return null;
         }
 
-        $existingParams = self::getQueryParams($url);
+        [$base, $query, $fragment] = self::splitReference($url);
+        $pairs = self::queryPairs($query);
 
-        if ($replace) {
-            $mergedParams = array_merge($existingParams, $params);
-        } else {
-            $mergedParams = array_merge($params, $existingParams);
+        foreach ($params as $key => $value) {
+            $rest = self::withoutParameter($pairs, (string) $key);
+            $replaced = array_diff_key($pairs, $rest);
+            if ($replaced !== [] && !$replace) {
+                continue;
+            }
+
+            $new = http_build_query([$key => $value], '', '&');
+            if ($new !== '') {
+                $rest[array_key_first($replaced) ?? count($pairs)] = $new;
+                ksort($rest);
+            }
+            $pairs = array_values($rest);
         }
 
-        // Null-Werte entfernen
-        $mergedParams = array_filter($mergedParams, fn ($v) => $v !== null);
-
-        // URL ohne Query-String
-        $baseUrl = strtok($url, '?');
-        $fragment = self::getFragment($url);
-
-        $queryString = http_build_query($mergedParams);
-        $result = $baseUrl;
-
-        if ($queryString !== '') {
-            $result .= '?' . $queryString;
-        }
-
-        if ($fragment !== null) {
-            $result .= '#' . $fragment;
-        }
-
-        return $result;
+        return self::withQueryPairs($base, $pairs, $fragment);
     }
 
     /**
-     * Entfernt Query-Parameter aus einer URL.
+     * Entfernt Query-Parameter aus einer URL; die übrigen bleiben unverändert.
      *
      * @param string $url Die URL.
      * @param array<string> $keys Die zu entfernenden Parameter-Namen.
@@ -420,35 +407,68 @@ class WebLinkHelper {
             return null;
         }
 
-        $params = self::getQueryParams($url);
+        [$base, $query, $fragment] = self::splitReference($url);
+        $pairs = self::queryPairs($query);
 
         foreach ($keys as $key) {
-            unset($params[$key]);
+            $pairs = self::withoutParameter($pairs, (string) $key);
         }
 
-        // URL ohne Query-String
-        $baseUrl = strtok($url, '?');
-        $fragment = self::getFragment($url);
-
-        $queryString = http_build_query($params);
-        $result = $baseUrl;
-
-        if ($queryString !== '') {
-            $result .= '?' . $queryString;
-        }
-
-        if ($fragment !== null) {
-            $result .= '#' . $fragment;
-        }
-
-        return $result;
+        return self::withQueryPairs($base, $pairs, $fragment);
     }
 
     /**
-     * Kombiniert eine Basis-URL mit einem relativen Pfad.
+     * Trennt eine Adresse in den Teil vor der Query, die Query ohne `?` (null, wenn
+     * keine da ist) und das Fragment samt `#`.
+     *
+     * @return array{string, string|null, string}
+     */
+    private static function splitReference(string $reference): array {
+        $fragment = (string) strstr($reference, '#');
+        $parts = explode('?', substr($reference, 0, strlen($reference) - strlen($fragment)), 2);
+
+        return [$parts[0], $parts[1] ?? null, $fragment];
+    }
+
+    /**
+     * Rohe `name=wert`-Paare. `parse_str()` benennt Punkte und Leerzeichen um und
+     * behält von wiederholten Parametern nur den letzten.
+     *
+     * @return list<string>
+     */
+    private static function queryPairs(?string $query): array {
+        return $query === null || $query === '' ? [] : explode('&', $query);
+    }
+
+    private static function queryPairName(string $pair): string {
+        return urldecode(explode('=', $pair, 2)[0]);
+    }
+
+    /**
+     * @param array<int, string> $pairs
+     * @return array<int, string>
+     */
+    private static function withoutParameter(array $pairs, string $name): array {
+        return array_filter($pairs, static function (string $pair) use ($name): bool {
+            $pairName = self::queryPairName($pair);
+
+            return $pairName !== $name && !str_starts_with($pairName, $name . '[');
+        });
+    }
+
+    /** @param array<int, string> $pairs */
+    private static function withQueryPairs(string $base, array $pairs, string $fragment): string {
+        return $base . ($pairs === [] ? '' : '?' . implode('&', $pairs)) . $fragment;
+    }
+
+    /**
+     * Löst einen Verweis gegen eine Basis-URL auf (RFC 3986, Abschnitt 5.2).
+     *
+     * Verweise mit eigenem Schema und Host kommen unverändert zurück. Die Auflösung
+     * prüft das Ziel nicht; vor einem Abruf gehört die Prüfung des Aufrufers.
      *
      * @param string $baseUrl Die Basis-URL.
-     * @param string $relativePath Der relative Pfad.
+     * @param string $relativePath Der Verweis: Pfad, `?query`, `#fragment`, `//host/pfad` oder URL.
      * @return string|null Die kombinierte URL oder null bei ungültiger Basis-URL.
      */
     public static function resolveRelative(string $baseUrl, string $relativePath): ?string {
@@ -456,8 +476,8 @@ class WebLinkHelper {
             return null;
         }
 
-        // Absoluter Pfad
-        if (self::isUrl($relativePath)) {
+        // isUrl() allein lehnte Umlaute ab, das Ziel geriete als Pfad an die Basis.
+        if (self::isUrl($relativePath) || preg_match('~^[a-z][a-z0-9+.-]*://~i', $relativePath) === 1) {
             return $relativePath;
         }
 
@@ -467,45 +487,53 @@ class WebLinkHelper {
         }
 
         $scheme = $parts['scheme'] ?? 'http';
-        $host = $parts['host'] ?? '';
-        $port = isset($parts['port']) ? ':' . $parts['port'] : '';
-        $basePath = $parts['path'] ?? '/';
 
         // Protocol-relative URL (//example.com/path)
         if (str_starts_with($relativePath, '//')) {
             return $scheme . ':' . $relativePath;
         }
 
-        // Absoluter Pfad vom Root
-        if (str_starts_with($relativePath, '/')) {
-            return $scheme . '://' . $host . $port . $relativePath;
+        $userInfo = isset($parts['user']) ? $parts['user'] . (isset($parts['pass']) ? ':' . $parts['pass'] : '') . '@' : '';
+        $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+        $basePath = $parts['path'] ?? '/';
+
+        // Punkte in Query und Fragment sind keine Pfadsegmente.
+        [$path, $query, $fragment] = self::splitReference($relativePath);
+        if ($path === '') {
+            $path = $basePath;
+            $query ??= $parts['query'] ?? null;
+        } else {
+            $directory = str_starts_with($path, '/') ? '' : substr($basePath, 0, (int) strrpos($basePath, '/') + 1);
+            $path = self::removeDotSegments($directory . $path);
         }
 
-        // Relativer Pfad
-        $basePath = dirname($basePath);
-        if ($basePath === '\\' || $basePath === '.') {
-            $basePath = '/';
-        }
+        return $scheme . '://' . $userInfo . ($parts['host'] ?? '') . $port . $path . ($query === null ? '' : '?' . $query) . $fragment;
+    }
 
-        $fullPath = rtrim($basePath, '/') . '/' . $relativePath;
-
-        // Pfad normalisieren (. und .. auflösen)
-        $segments = explode('/', $fullPath);
+    /** Löst `.` und `..` in einem Pfad auf, der mit `/` beginnt (RFC 3986, 5.2.4). */
+    private static function removeDotSegments(string $path): string {
         $resolved = [];
-
+        $segments = explode('/', $path);
         foreach ($segments as $segment) {
             if ($segment === '..') {
-                array_pop($resolved);
-            } elseif ($segment !== '.' && $segment !== '') {
+                // Das leere erste Segment steht für den Schrägstrich am Anfang.
+                if (count($resolved) > 1) {
+                    array_pop($resolved);
+                }
+            } elseif ($segment !== '.') {
                 $resolved[] = $segment;
             }
         }
+        if (in_array(end($segments), ['.', '..'], true)) {
+            $resolved[] = '';
+        }
 
-        return $scheme . '://' . $host . $port . '/' . implode('/', $resolved);
+        return implode('/', $resolved);
     }
 
     /**
-     * Extrahiert alle URLs aus einem Text.
+     * Extrahiert alle URLs aus einem Text. Satzzeichen am Ende gehören nicht dazu, eine
+     * schließende Klammer nur, wenn die URL sie auch öffnet (`…/Foo_(Bar)`).
      *
      * @param string $text Der Text, in dem nach URLs gesucht wird.
      * @param bool $unique Bei true werden nur eindeutige URLs zurückgegeben.
@@ -517,10 +545,7 @@ class WebLinkHelper {
         if (preg_match_all($pattern, $text, $matches)) {
             $urls = $matches[0];
 
-            // Trailing-Zeichen bereinigen (Satzzeichen am Ende)
-            $urls = array_map(function ($url) {
-                return rtrim($url, '.,;:!?)\'">');
-            }, $urls);
+            $urls = array_map(self::withoutTrailingPunctuation(...), $urls);
 
             return $unique ? array_unique($urls) : $urls;
         }
@@ -528,8 +553,27 @@ class WebLinkHelper {
         return [];
     }
 
+    private static function withoutTrailingPunctuation(string $url): string {
+        $unopened = substr_count($url, ')') - substr_count($url, '(');
+        $end = strlen($url);
+        while ($end > 0) {
+            $isUnopened = $url[$end - 1] === ')' && $unopened > 0;
+            if (!$isUnopened && !str_contains('.,;:!?', $url[$end - 1])) {
+                break;
+            }
+            $unopened -= $isUnopened ? 1 : 0;
+            $end--;
+        }
+
+        return substr($url, 0, $end);
+    }
+
     /**
      * Prüft, ob eine URL zu einer bestimmten Domain gehört.
+     *
+     * Verglichen wird nur der Name: Unter einem öffentlichen Suffix (`co.uk`) gehört
+     * jede dort registrierte Domain dazu. Wer aus fremden Angaben vergleicht, bildet
+     * die Domain mit {@see self::getDomain()}.
      *
      * @param string|null $url Die zu prüfende URL.
      * @param string $domain Die erwartete Domain.
@@ -557,7 +601,11 @@ class WebLinkHelper {
     }
 
     /**
-     * Kodiert eine URL (Pfad und Query-String).
+     * Kodiert Zugangsdaten, Pfad und Fragment einer URL; die Query bleibt, wie sie ist.
+     *
+     * Vorhandene `%XX`-Folgen bleiben erhalten, ein zweiter Aufruf ändert also nichts.
+     * In Adressen ohne Host (`mailto:`, `tel:`) bleiben auch `@`, `+` und die übrigen
+     * dort erlaubten Trennzeichen stehen.
      *
      * @param string $url Die zu kodierende URL.
      * @return string|null Die kodierte URL oder null bei ungültiger URL.
@@ -570,14 +618,16 @@ class WebLinkHelper {
 
         $result = '';
 
+        $isOpaque = false;
         if (isset($parts['scheme'])) {
-            $result .= $parts['scheme'] . '://';
+            $isOpaque = !str_starts_with(substr($url, strlen($parts['scheme'])), '://');
+            $result .= $parts['scheme'] . ($isOpaque ? ':' : '://');
         }
 
         if (isset($parts['user'])) {
-            $result .= rawurlencode($parts['user']);
+            $result .= self::encodePart($parts['user']);
             if (isset($parts['pass'])) {
-                $result .= ':' . rawurlencode($parts['pass']);
+                $result .= ':' . self::encodePart($parts['pass']);
             }
             $result .= '@';
         }
@@ -591,8 +641,7 @@ class WebLinkHelper {
         }
 
         if (isset($parts['path'])) {
-            $encodedPath = implode('/', array_map('rawurlencode', explode('/', $parts['path'])));
-            $result .= $encodedPath;
+            $result .= self::encodePart($parts['path'], $isOpaque ? "/:@!$&'()*+,;=" : '/');
         }
 
         if (isset($parts['query'])) {
@@ -600,10 +649,19 @@ class WebLinkHelper {
         }
 
         if (isset($parts['fragment'])) {
-            $result .= '#' . rawurlencode($parts['fragment']);
+            $result .= '#' . self::encodePart($parts['fragment']);
         }
 
         return $result;
+    }
+
+    /** Wie `rawurlencode()`, lässt aber vorhandene `%XX`-Folgen und die genannten Zeichen stehen. */
+    private static function encodePart(string $part, string $allowed = ''): string {
+        return (string) preg_replace_callback(
+            '~%(?![0-9A-Fa-f]{2})|[^%A-Za-z0-9._\~' . preg_quote($allowed, '~') . '-]~',
+            static fn (array $match): string => rawurlencode($match[0]),
+            $part,
+        );
     }
 
     /**

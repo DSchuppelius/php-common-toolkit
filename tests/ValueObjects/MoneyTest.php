@@ -16,6 +16,7 @@ use CommonToolkit\Enums\{CountryCode, CurrencyCode, RoundingMode};
 use CommonToolkit\Helper\Data\NumberHelper;
 use CommonToolkit\ValueObjects\Money;
 use InvalidArgumentException;
+use OverflowException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Contracts\BaseTestCase;
 
@@ -397,5 +398,88 @@ class MoneyTest extends BaseTestCase {
 
     public function test_from_array_without_amount_stays_zero(): void {
         $this->assertTrue(Money::fromArray(['currency' => 'EUR'])->isZero());
+    }
+
+    // ==================== Undeutbares, große Beträge ====================
+
+    #[DataProvider('unreadableFactors')]
+    public function test_an_unreadable_factor_is_refused_instead_of_counted_as_zero(string $method, string|float $value): void {
+        $this->expectException(InvalidArgumentException::class);
+        Money::of('100.00', $this->eur)->{$method}($value);
+    }
+
+    /** @return array<string, array{string, string|float}> */
+    public static function unreadableFactors(): array {
+        return [
+            'Steuersatz mit Prozentzeichen' => ['percentage', '19 %'],
+            'Aufschlag mit Prozentzeichen' => ['plusPercentage', '19 %'],
+            'Rabatt als Text' => ['minusPercentage', 'drei'],
+            'Faktor als Text' => ['times', 'abc'],
+            'leerer Faktor' => ['times', ''],
+            'Faktor mit Einheit' => ['times', '10 s'],
+            'unendlicher Faktor' => ['times', INF],
+            'Divisor als Text' => ['dividedBy', 'abc'],
+        ];
+    }
+
+    public function test_readable_factors_still_work(): void {
+        $money = Money::of('100.00', $this->eur);
+
+        $this->assertSame('19.50', $money->percentage('19.5')->getAmount());
+        $this->assertSame('0.00', $money->times(0)->getAmount());
+        $this->assertSame('0.00', $money->times(0.00001)->getAmount());
+        $this->assertSame('-123.45', Money::of('123,45 S', $this->eur)->getAmount(), 'Soll-Kennzeichen am Betrag');
+    }
+
+    /**
+     * @param list<int> $ratios
+     * @param list<string> $expected
+     */
+    #[DataProvider('ratiosWithZero')]
+    public function test_allocate_gives_nothing_to_a_zero_ratio(string $amount, array $ratios, array $expected): void {
+        $parts = Money::of($amount, $this->eur)->allocate(...$ratios);
+
+        $this->assertSame($expected, array_map(static fn (Money $part): string => $part->getAmount(), $parts));
+    }
+
+    /** @return array<string, array{string, list<int>, list<string>}> */
+    public static function ratiosWithZero(): array {
+        return [
+            '0 vorn' => ['0.05', [0, 1, 1], ['0.00', '0.03', '0.02']],
+            '0 in der Mitte' => ['1.00', [1, 0, 1, 1], ['0.34', '0.00', '0.33', '0.33']],
+            'negativ' => ['-0.05', [0, 1, 1], ['0.00', '-0.03', '-0.02']],
+            'ohne 0 wie bisher' => ['10.00', [1, 1, 1], ['3.34', '3.33', '3.33']],
+        ];
+    }
+
+    public function test_allocate_is_exact_beyond_the_integer_range(): void {
+        $amount = static fn (Money $part): string => $part->getAmount();
+
+        $this->assertSame(
+            ['100000000000000000000.01', '100000000000000000000.00'],
+            array_map($amount, Money::of('200000000000000000000.01', $this->eur)->allocate(1, 1))
+        );
+        $this->assertSame(
+            ['50000000000000000.00', '50000000000000000.00'],
+            array_map($amount, Money::of('100000000000000000.00', $this->eur)->allocate(PHP_INT_MAX, PHP_INT_MAX))
+        );
+    }
+
+    public function test_minor_amount_outside_the_integer_range_is_refused(): void {
+        $this->assertSame(PHP_INT_MAX, Money::ofMinor(PHP_INT_MAX, $this->eur)->getMinorAmount());
+        $this->assertSame(PHP_INT_MIN, Money::ofMinor(PHP_INT_MIN, $this->eur)->getMinorAmount());
+
+        $this->expectException(OverflowException::class);
+        Money::of('100000000000000000.00', $this->eur)->getMinorAmount();
+    }
+
+    /** Verglichen wird auf der Skala des linken Operanden; exakt vergleicht getDecimal(). */
+    public function test_compare_to_uses_the_scale_of_the_left_operand(): void {
+        $two = Money::of('1.00', $this->eur);
+        $three = Money::of('1.004', $this->eur, 3);
+
+        $this->assertSame(0, $two->compareTo($three));
+        $this->assertSame(1, $three->compareTo($two));
+        $this->assertSame(-1, $two->getDecimal()->compareTo($three->getDecimal()));
     }
 }

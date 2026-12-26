@@ -453,6 +453,149 @@ class WebLinkHelperTest extends BaseTestCase {
         $this->assertSame('http://[::ffff:192.0.2.1]', \CommonToolkit\Helper\Data\WebLinkHelper::origin('http://[::FFFF:192.0.2.1]'));
         $this->assertNull(\CommonToolkit\Helper\Data\WebLinkHelper::origin('https://Exämple.org/'));
     }
+
+    public function test_added_parameters_stand_before_the_fragment(): void {
+        $this->assertSame('https://x.de/p?t=1#frag', WebLinkHelper::addQueryParams('https://x.de/p#frag', ['t' => 1]));
+        $this->assertSame('https://x.de/p?a=1&t=1#f?x=2', WebLinkHelper::addQueryParams('https://x.de/p?a=1#f?x=2', ['t' => 1]));
+    }
+
+    /** Umbenannte oder zusammengefasste Parameter brächen signierte Adressen. */
+    public function test_untouched_parameters_stay_literally(): void {
+        $url = 'https://x.de/p?sig.v=1&id=1&id=2&a+b=3&leer&c=%C3%A4';
+
+        $this->assertSame($url . '&t=1', WebLinkHelper::addQueryParams($url, ['t' => 1]));
+        $this->assertSame($url, WebLinkHelper::addQueryParams($url, []));
+        $this->assertSame($url, WebLinkHelper::addQueryParams($url, ['neu' => null]));
+        $this->assertSame($url . '#f', WebLinkHelper::removeQueryParams($url . '#f', ['unbekannt', 'i']));
+        $this->assertSame('https://x.de/p?id=1&id=2&leer&c=%C3%A4', WebLinkHelper::removeQueryParams($url, ['sig.v', 'a b']));
+    }
+
+    public function test_replaced_parameters_keep_their_position(): void {
+        $url = 'https://x.de/p?a=1&id=1&id=2&f[x]=1&f%5By%5D=2&z=9';
+
+        $this->assertSame('https://x.de/p?a=1&id=3&f[x]=1&f%5By%5D=2&z=9', WebLinkHelper::addQueryParams($url, ['id' => 3]));
+        $this->assertSame('https://x.de/p?a=1&id=1&id=2&f=neu&z=9', WebLinkHelper::addQueryParams($url, ['f' => 'neu']));
+        $this->assertSame('https://x.de/p?a=1&f[x]=1&f%5By%5D=2&z=9', WebLinkHelper::addQueryParams($url, ['id' => null]));
+        $this->assertSame($url . '&b=%C3%A4+%26', WebLinkHelper::addQueryParams($url, ['a' => 5, 'b' => 'ä &'], false));
+        $this->assertSame('https://x.de/p?a=1&id=1&id=2&z=9', WebLinkHelper::removeQueryParams($url, ['f']));
+    }
+
+    public function test_normalize_sorts_without_changing_parameters(): void {
+        $this->assertSame('https://x.de/p?a=2&a=3&b.c=1', WebLinkHelper::normalize('https://x.de/p/?b.c=1&a=2&a=3'));
+        $this->assertSame('https://x.de/p?a=3&a=2&z=%20#Teil', WebLinkHelper::normalize('HTTPS://X.de/p?z=%20&a=3&a=2#Teil'));
+    }
+
+    public function test_normalize_keeps_addresses_without_host(): void {
+        $this->assertSame('mailto:Info@example.org?subject=Hallo', WebLinkHelper::normalize('mailto:Info@example.org?subject=Hallo'));
+    }
+
+    public function test_the_scheme_is_compared_without_case(): void {
+        $this->assertTrue(WebLinkHelper::validateUrl('HTTPS://example.com/'));
+        $this->assertTrue(WebLinkHelper::validateUrl('https://example.com/', false, ['HTTPS']));
+        $this->assertFalse(WebLinkHelper::validateUrl('HTTP://example.com/', false, ['https']));
+    }
+
+    /**
+     * Beispiele aus RFC 3986, Abschnitt 5.4.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function references(): array {
+        return [
+            'g' => ['g', 'http://a/b/c/g'],
+            './g' => ['./g', 'http://a/b/c/g'],
+            'g/' => ['g/', 'http://a/b/c/g/'],
+            '/g' => ['/g', 'http://a/g'],
+            '//g' => ['//g', 'http://g'],
+            '?y' => ['?y', 'http://a/b/c/d;p?y'],
+            'g?y' => ['g?y', 'http://a/b/c/g?y'],
+            '#s' => ['#s', 'http://a/b/c/d;p?q#s'],
+            'g#s' => ['g#s', 'http://a/b/c/g#s'],
+            'g?y#s' => ['g?y#s', 'http://a/b/c/g?y#s'],
+            ';x' => [';x', 'http://a/b/c/;x'],
+            'leer' => ['', 'http://a/b/c/d;p?q'],
+            '.' => ['.', 'http://a/b/c/'],
+            './' => ['./', 'http://a/b/c/'],
+            '..' => ['..', 'http://a/b/'],
+            '../g' => ['../g', 'http://a/b/g'],
+            '../..' => ['../..', 'http://a/'],
+            '../../g' => ['../../g', 'http://a/g'],
+            '../../../g' => ['../../../g', 'http://a/g'],
+            '/./g' => ['/./g', 'http://a/g'],
+            '/../g' => ['/../g', 'http://a/g'],
+            'g.' => ['g.', 'http://a/b/c/g.'],
+            '..g' => ['..g', 'http://a/b/c/..g'],
+            './g/.' => ['./g/.', 'http://a/b/c/g/'],
+            'g/../h' => ['g/../h', 'http://a/b/c/h'],
+            'g;x=1/../y' => ['g;x=1/../y', 'http://a/b/c/y'],
+            'g?y/../x' => ['g?y/../x', 'http://a/b/c/g?y/../x'],
+            'g#s/../x' => ['g#s/../x', 'http://a/b/c/g#s/../x'],
+        ];
+    }
+
+    #[DataProvider('references')]
+    public function test_references_are_resolved_as_in_the_rfc(string $reference, string $expected): void {
+        $this->assertSame($expected, WebLinkHelper::resolveRelative('http://a/b/c/d;p?q', $reference));
+    }
+
+    public function test_resolving_keeps_the_authority_of_the_base(): void {
+        $this->assertSame('https://nutzer:geheim@x.de:8443/a/c', WebLinkHelper::resolveRelative('https://nutzer:geheim@x.de:8443/a/b?x=1#f', 'c'));
+        $this->assertSame('https://x.de/a/b/c', WebLinkHelper::resolveRelative('https://x.de/a/b/', 'c'));
+        $this->assertSame('https://x.de/c', WebLinkHelper::resolveRelative('https://x.de', 'c'));
+    }
+
+    /** `filter_var()` lehnt Umlaute ab, eine Weiterleitung mit solchem Ziel ist trotzdem kein Pfad. */
+    public function test_a_reference_with_scheme_and_host_is_no_path(): void {
+        $this->assertSame('https://müller.example/x', WebLinkHelper::resolveRelative('https://x.de/a', 'https://müller.example/x'));
+    }
+
+    /**
+     * @return array<string, array{string, string, ?string}>
+     */
+    public static function domains(): array {
+        return [
+            'gv.at' => ['https://a.b.gv.at/', 'b.gv.at', 'a'],
+            'co.at' => ['https://www.firma.co.at/', 'firma.co.at', 'www'],
+            'com.pl' => ['https://shop.firma.com.pl/', 'firma.com.pl', 'shop'],
+            'Großschreibung bleibt' => ['https://WWW.Example.COM/', 'Example.COM', 'WWW'],
+            'Umlautdomain' => ['https://www.müller.de/', 'müller.de', 'www'],
+            'Unterstrich in der Subdomain' => ['https://mein_dienst.example.com/', 'example.com', 'mein_dienst'],
+            'abschließender Punkt' => ['https://www.example.com./', 'example.com', 'www'],
+            'ohne Endung' => ['http://localhost:8080/', 'localhost', null],
+            'öffentliches Suffix' => ['https://co.uk/', 'co.uk', null],
+            'IPv6' => ['http://[::1]/', '[::1]', null],
+        ];
+    }
+
+    #[DataProvider('domains')]
+    public function test_the_domain_follows_the_public_suffix_list(string $url, string $domain, ?string $subdomain): void {
+        $this->assertSame($domain, WebLinkHelper::getDomain($url));
+        $this->assertSame($subdomain, WebLinkHelper::getSubdomain($url));
+    }
+
+    public function test_extracted_urls_keep_their_own_parenthesis(): void {
+        $text = 'Siehe https://de.wikipedia.org/wiki/Foo_(Bar), (auch https://example.com/a) und (https://example.com/b_(c)).';
+
+        $this->assertSame(
+            ['https://de.wikipedia.org/wiki/Foo_(Bar)', 'https://example.com/a', 'https://example.com/b_(c)'],
+            WebLinkHelper::extractUrls($text),
+        );
+    }
+
+    public function test_encode_keeps_what_is_already_encoded(): void {
+        $this->assertSame('https://x.de/a%20b/c%20d', WebLinkHelper::encode('https://x.de/a%20b/c d'));
+        $this->assertSame('https://u%40v:p%20w@x.de/100%25/%C3%A4?q=1#t%20u', WebLinkHelper::encode('https://u%40v:p w@x.de/100%/ä?q=1#t%20u'));
+
+        $encoded = (string) WebLinkHelper::encode('https://x.de/a b/50% auf ä');
+        $this->assertSame($encoded, WebLinkHelper::encode($encoded));
+    }
+
+    public function test_encode_keeps_addresses_without_host(): void {
+        $this->assertSame('mailto:a@b.de', WebLinkHelper::encode('mailto:a@b.de'));
+        $this->assertSame('mailto:a@b.de?subject=Hallo', WebLinkHelper::encode('mailto:a@b.de?subject=Hallo'));
+        $this->assertSame('tel:+4930123456', WebLinkHelper::encode('tel:+4930123456'));
+        $this->assertSame('/a%20b/c', WebLinkHelper::encode('/a b/c'));
+    }
 }
 
 /** Löst jeden Namen in eine feste Liste auf und hält fest, wohin verbunden würde. */

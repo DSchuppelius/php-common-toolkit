@@ -22,7 +22,7 @@ use ERRORToolkit\Traits\ErrorLog;
  * - LEI (Legal Entity Identifier) - 20 Zeichen
  * - D-U-N-S Nummer - 9 Ziffern
  * - GLN/EAN (Global Location Number) - 13 Ziffern
- * - Wirtschafts-Identifikationsnummer (W-IdNr) - 11 Zeichen
+ * - Wirtschafts-Identifikationsnummer (W-IdNr) - DE, 9 Ziffern und fünfstelliges Unterscheidungsmerkmal
  */
 class CompanyIdHelper {
     use ErrorLog;
@@ -31,6 +31,9 @@ class CompanyIdHelper {
      * Gültige Handelsregister-Präfixe.
      */
     private const HR_PREFIXES = ['HRA', 'HRB', 'GNR', 'PR', 'VR'];
+
+    /** Ziffern mit den üblichen Trennern; `normalize*()` striche auch jeden Begleittext. */
+    private const SEPARATED_DIGITS = '/^[0-9\h.-]+$/uD';
 
     /**
      * Prüft, ob eine Handelsregisternummer ein gültiges Format hat.
@@ -181,7 +184,7 @@ class CompanyIdHelper {
      * @return bool True, wenn das Format gültig ist.
      */
     public static function isLEI(?string $lei): bool {
-        if ($lei === null || $lei === '') {
+        if ($lei === null || preg_match('/^[A-Z0-9\h.-]+$/iuD', $lei) !== 1) {
             return false;
         }
 
@@ -256,7 +259,7 @@ class CompanyIdHelper {
      * @return bool True, wenn das Format gültig ist.
      */
     public static function isDUNS(?string $duns): bool {
-        if ($duns === null || $duns === '') {
+        if ($duns === null || preg_match(self::SEPARATED_DIGITS, $duns) !== 1) {
             return false;
         }
 
@@ -303,7 +306,7 @@ class CompanyIdHelper {
      * @return bool True, wenn das Format gültig ist.
      */
     public static function isGLN(?string $gln): bool {
-        if ($gln === null || $gln === '') {
+        if ($gln === null || preg_match(self::SEPARATED_DIGITS, $gln) !== 1) {
             return false;
         }
 
@@ -362,8 +365,10 @@ class CompanyIdHelper {
     /**
      * Prüft, ob eine Wirtschafts-Identifikationsnummer (W-IdNr) ein gültiges Format hat.
      *
-     * Die W-IdNr ist eine 11-stellige Kennung für Unternehmen in Deutschland.
-     * Format: DE + 9 Ziffern (ähnlich USt-ID, aber ohne Prüfziffer)
+     * Aufbau nach § 1 Abs. 1 WIdV: DE + 9 Ziffern + Bindestrich + fünfstelliges
+     * Unterscheidungsmerkmal ("DE123456789-00001"). Der Stamm ohne Merkmal gilt
+     * ebenfalls; er ist von einer USt-IdNr. nicht zu unterscheiden. Leerzeichen und
+     * Kleinschreibung sind erlaubt. Geprüft wird nur der Aufbau, keine Prüfziffer.
      *
      * @param string|null $wIdNr Die zu prüfende W-IdNr.
      * @return bool True, wenn das Format gültig ist.
@@ -373,10 +378,9 @@ class CompanyIdHelper {
             return false;
         }
 
-        $wIdNr = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $wIdNr) ?? '');
+        $wIdNr = strtoupper(preg_replace('/\h+/u', '', $wIdNr) ?? '');
 
-        // W-IdNr: DE + 9 Ziffern
-        return preg_match('/^DE[0-9]{9}$/', $wIdNr) === 1;
+        return preg_match('/^DE[0-9]{9}(?:-[0-9]{5})?$/D', $wIdNr) === 1;
     }
 
     /**
@@ -387,7 +391,7 @@ class CompanyIdHelper {
      * @return bool True, wenn das Format gültig ist.
      */
     public static function isEAN(?string $ean, int $length = 13): bool {
-        if ($ean === null || $ean === '') {
+        if ($ean === null || preg_match(self::SEPARATED_DIGITS, $ean) !== 1) {
             return false;
         }
 
@@ -397,7 +401,7 @@ class CompanyIdHelper {
             return false;
         }
 
-        return strlen($ean) === $length && preg_match('/^[0-9]+$/', $ean) === 1;
+        return strlen($ean) === $length;
     }
 
     /**
@@ -407,7 +411,7 @@ class CompanyIdHelper {
      * @return bool True, wenn die EAN gültig ist.
      */
     public static function validateEAN(?string $ean): bool {
-        if ($ean === null || $ean === '') {
+        if ($ean === null || preg_match(self::SEPARATED_DIGITS, $ean) !== 1) {
             return false;
         }
 

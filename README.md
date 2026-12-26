@@ -118,7 +118,7 @@ For advanced PDF manipulation and processing.
 
 ### Install the Toolkit into your Project
 
-The Toolkit requires a PHP version of 8.1 or higher. The recommended way to install the SDK is through [Composer](http://getcomposer.org).
+The Toolkit requires a PHP version of 8.2 or higher. The recommended way to install the SDK is through [Composer](http://getcomposer.org).
 
 ```bash
 composer require dschuppelius/php-common-toolkit
@@ -236,6 +236,10 @@ foreach ($document->getTodos() as $todo) {      // VTODO, gleiche Datumsregeln w
     $todo->getRelatedTo();                       // UIDs der Eltern (RELTYPE=PARENT)
 }
 ```
+
+Regeln, die nicht richtig aufzulösen wären (`BYWEEKNO`, `BYYEARDAY`, mehrere Uhrzeiten am Tag, unlesbare Teile), weist
+`getRecurrenceRule()` mit `InvalidArgumentException` ab. `Document::expand()` liefert dann nur DTSTART und die einzeln
+geänderten Termine; wer das anzeigen will, ruft `getRecurrenceRule()` vorher selbst auf.
 
 `Event` und `Todo` erben von `Component` (UID, SUMMARY, DESCRIPTION, DTSTART, STATUS, PRIORITY, CLASS,
 CATEGORIES, RELATED-TO, CREATED, LAST-MODIFIED, SEQUENCE, RRULE, EXDATE, RECURRENCE-ID und die Datumslogik).
@@ -869,6 +873,11 @@ weiter (dort stünden sie für jeden lokalen Nutzer lesbar in der Prozessliste),
 geschützte Metadaten liest `getMetaData()` deshalb aus einer mit qpdf entschlüsselten Kopie im selben privaten
 Ordner (`Encrypted` ist dann `yes`).
 
+Ab Ubuntu 26.04 schränkt ein AppArmor-Profil qpdf ein: Es liest und schreibt nur Dateien mit der Endung `.pdf`,
+`.json` oder `.qdf` und nur im Home-Verzeichnis, unter `/tmp`, `/var/tmp`, `/mnt` und `/media`. Liegen Ein- oder
+Ausgabe woanders, etwa unter `/var/www`, scheitern `encrypt()` und `decrypt()`. Abhilfe ist eine Kopie im Temp-Ordner
+oder eine Regel in `/etc/apparmor.d/local/qpdf`.
+
 ---
 
 ## Externe Programme und nicht vertrauenswürdige Dateien
@@ -971,6 +980,137 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.32.0
+
+**Zahlen, Geld und Datum**
+
+- **Verhaltensänderung:** Nicht lesbare Operanden (`''`, `1,50`, `19 %`) zählen in `Money` und in `roundPrecise()`,
+  `absPrecise()`, `isZeroPrecise()`, `allocate()` usw. nicht mehr als 0, sondern werfen (`InvalidArgumentException` bzw.
+  `ValueError`). Fremde Texte vorher mit `NumberHelper::normalizeDecimalStringOrNull()` lesen.
+- **Fehler behoben:** `Money::allocate()` gibt einem Anteil mit Verhältnis 0 keinen Restcent und rechnet auch jenseits
+  von `int` genau; `getMinorAmount()` wirft dort eine `OverflowException`. `Decimal` und `Money` lesen ein `S` oder `H`
+  hinter der Zahl nicht mehr als Soll/Haben.
+- **Fehler behoben:** `CurrencyHelper::usToDe()` und `deToUs()` verfälschten drei Nachkommastellen um den Faktor 1000.
+- **Fehler behoben:** `DateHelper::diffIn()` rechnet rückwärts richtig, `addToDate()` läuft nicht mehr in den
+  Folgemonat über. **Verhaltensänderung:** `getGermanHolidays()` führt Fronleichnam nicht mehr (kein bundesweiter
+  Feiertag), Feiertage stehen auf 00:00. `DateRange` und `DateTimeRange` lehnen relative und überlaufende Angaben ab.
+
+**Kennungen und Stammdaten**
+
+- **Fehler behoben:** Die Prüfungen für BLZ, Konto, BIC, E.164, PLZ, CVV und Gläubiger-ID ließen einen Zeilenumbruch am
+  Ende zu; EAN, GLN, D-U-N-S und LEI ließen beliebigen Begleittext zu. Abgelaufene Karten (`01/25`) galten als gültig.
+- `CompanyIdHelper::isWIdNr()` nimmt das Unterscheidungsmerkmal an (`DE123456789-00001`), `EmailHelper::isEmail()`
+  Umlaut-Domains, `CreditorIdHelper::validateCreditorId()` die gruppierte Schreibweise.
+- **Verhaltensänderung:** `TaxNumberHelper::toUnifiedFormat()` folgt dem ELSTER-Schema; `isIdNr()` verlangt genau eine
+  mehrfache Ziffer. `BankHelper::generateGermanIBAN()` lehnt unvollständige BLZ und leere Konten ab.
+- SEPA-Raum um Albanien, Moldau, Montenegro, Nordmazedonien und Serbien ergänzt, Eurozone um Bulgarien.
+  `PostalCodeHelper::getGermanState()` ordnet nach dem Gemeindeverzeichnis (Stand 30.09.2026) zu, ohne Zuordnung `null`.
+
+**Texte, URLs und Orte**
+
+- **Fehler behoben:** `WebLinkHelper::addQueryParams()`, `removeQueryParams()` und `normalize()` lassen vorhandene
+  Parameter unverändert; neue stehen vor dem Fragment. `resolveRelative()` folgt RFC 3986, `getDomain()` der Public
+  Suffix List, `encode()` kodiert nicht mehr doppelt, `extractUrls()` behält `…/Foo_(Bar)`.
+- **Verhaltensänderung:** `GeocodingHelper` schreibt keine Datei mehr in das gemeinsame Temp-Verzeichnis. Wer den Cache
+  behalten will, nennt mit `cache_file` einen Pfad, in den nur der eigene Nutzer schreibt.
+- **Verhaltensänderung:** `JsonHelper::maskSensitiveData()` ersetzt ungültiges JSON ganz durch die Maske; ohne eigene
+  Feldliste gelten die Schlüssel aus `JsonHelper::SENSITIVE_FIELDS` (auch `access_token`, `api_key`, `authorization`).
+- `StringHelper::truncate()` bleibt immer in der Höchstlänge; `parseToTypedValue()` belässt `+49…` als Text.
+
+**XLSX schreiben**
+
+- **Fehler behoben:** Datumszellen enthalten die Ortszeit des Werts. Bisher zählte `XLSXGenerator` in der
+  PHP-Standardzone: 00:30 Uhr in Berlin wurde bei Vorgabe UTC zum Vortag. XLSX kennt keine Zone; `XLSXDocumentParser`
+  liefert dieselbe Ortszeit in der Standardzone. Uhrzeiten stehen mit voller Genauigkeit in der Zelle, `created` und
+  `modified` in UTC.
+- **Fehler behoben:** Steuerzeichen, ungültiges UTF-8, `NAN` und `INF` machten die Mappe unlesbar. Zeichen, die XML
+  nicht kennt, stehen als `_xHHHH_` und werden beim Lesen aufgelöst, ungültige Bytes als U+FFFD (mit Warnung im
+  Protokoll), Zahlen ohne Wert als `#NUM!`. Leerraum am Rand eines Textes bleibt in Excel erhalten.
+- **Verhaltensänderung:** Blattnamen, mit denen Excel die Mappe als beschädigt meldet (leer, über 31 Zeichen,
+  `[]:*?/\`, Apostroph am Rand, doppelt), lehnt `XLSXGenerator` mit `InvalidArgumentException` ab.
+
+**HTML und XML**
+
+- **Fehler behoben:** Text zwischen Kind-Elementen (`Login bei <b>Ihrer</b> Bank`) geht beim Rendern nicht mehr
+  verloren, ebenso nach `withChild()` und `appendChildren()`. Neu: `Element::getNodes()` und `Element::withNodes()` für
+  HTML und XML, `HTML\Document::getBodyNodes()` und `withBodyNodes()`. `XmlDocumentParser::toArray()` nennt den
+  Gesamttext als `#value`. Kommentare und reine Einrückung werden weiter nicht übernommen.
+- **Verhaltensänderung:** `HTMLDocumentBuilder::rawHtml()` gibt HTML wie dokumentiert unmaskiert aus (bisher maskiert)
+  und bleibt im offenen Container. HTML aus fremder Quelle vorher mit `HTMLSanitizer` bereinigen. Neu: `Element::raw()`.
+- **Verhaltensänderung:** `render()` maskiert den Inhalt von `script` und `style` nicht mehr; `</script` und `</style`
+  darin werden zu `<\/script` und `<\/style`. Tag- und Attributnamen, die aus ihrer Stelle ausbrechen
+  (`x onclick=…`), lösen beim Rendern eine `InvalidArgumentException` aus.
+- **Verhaltensänderung:** `HTMLDocumentParser::extractText()` lässt `script`, `style` und `template` weg und trennt
+  Blöcke durch einen Zeilenumbruch.
+
+**iCalendar**
+
+- **Fehler behoben:** `BYDAY` neben `BYMONTHDAY` wählt aus („Freitag der 13.“), `FREQ=YEARLY` mit `BYDAY` oder
+  `BYMONTHDAY` ohne `BYMONTH` gilt für das ganze Jahr (`20MO`). `BYHOUR`, `BYMINUTE` und `BYSECOND` wirken mit einem Wert.
+- **Verhaltensänderung:** `RecurrenceRule::fromString()` lehnt ab, was es bisher still überging: `BYWEEKNO`,
+  `BYYEARDAY`, mehrere Uhrzeiten am Tag, unbekannte Teile und unlesbare Werte. `Document::expand()` zeigt dann nur
+  DTSTART und die einzeln geänderten Termine und schreibt eine Warnung ins Protokoll.
+- **Verhaltensänderung:** Unmögliche Daten (`20260230`) sind `null` statt des 2. März.
+
+**CSV und E-Mail**
+
+- **Fehler behoben:** `CSVDocumentParser::fromString()` behält leere Randfelder bei Tab-Trennung und entfernt den BOM.
+- Neu: `CSV\Document::setGuardFormulaInjection()` und die Parameter `$guardFormulaInjection` und `$formulaPrefixes` an
+  `CSVGenerator` entschärfen Formeln beim Export (CWE-1236). Vorgabe bleibt aus.
+- **Fehler behoben:** Ein NUL-Byte im `Date`-Kopf ergibt in `EmlMessageParser` kein Datum statt eines `ValueError`.
+
+**Dateien und Ordner**
+
+- **Fehler behoben:** `File::mimeType()` und `File::chardet()` lieferten nach dem Austausch einer Datei am selben Pfad
+  den Typ bzw. die Kodierung der alten. Beide richten sich jetzt nach dem Inhalt.
+- **Fehler behoben:** Unter Linux und macOS fanden `File` und `Folder` vorhandene Dateien mit einem Windows-Gerätenamen
+  (`aux.txt`, `con`) nicht; sie lassen sich jetzt lesen, kopieren und löschen. Neu anlegen lassen sie sich weiterhin nicht.
+- **Verhaltensänderung:** `File::lineCount()` zählt nach dem letzten Zeilenumbruch keine leere Zeile mehr mit: `a\nb\n`
+  sind zwei Zeilen, bisher drei.
+- **Verhaltensänderung:** `Folder::copy()` und `ZipFile::createFromDirectory()` lassen symbolische Links aus und
+  protokollieren das; `followSymlinks: true` folgt ihnen, bei `Folder::copy()` mit Schutz vor Kreisen. Ein Ziel innerhalb
+  der Quelle lehnt `Folder::copy()` rekursiv mit `InvalidArgumentException` ab.
+- `File::create()`, `createTemp()` und `write()` mit Rechten legen neue Dateien schon beim Öffnen nur für den Eigentümer
+  an, statt die Rechte erst nach dem Schreiben zu setzen.
+- Neu: `File::isOwnedByProcess()` prüft vor dem Benutzen einer Datei an einem vorhersagbaren Pfad, ob sie dem eigenen
+  Benutzer gehört und kein Link ist.
+
+**Archive**
+
+- **Verhaltensänderung:** `ZipFile::create()` ersetzt ein vorhandenes Archiv, statt es zu ergänzen, und wirft, wenn keine
+  der Quellen existiert. Schlägt das Packen fehl, bleibt das alte Archiv erhalten.
+- **Verhaltensänderung:** Weicht ein Eintrag von der Größe in seinem Kopf ab, lehnen `ZipFile::extract()`,
+  `readEntries()` und `readEntriesFromFile()` das Archiv ab, statt gekürzte Daten zu liefern.
+
+**PDF, TIFF und Bilder**
+
+- **Fehler behoben:** `PdfFile::encrypt()` und `decrypt()` gelten auch dann als gelungen, wenn qpdf die Datei nur mit
+  Warnungen verarbeitet (Exitcode 3). Nach einem Fehler bleibt keine halbe Ausgabe liegen.
+- **Fehler behoben:** Unter Ubuntu 26.04 scheiterten `PdfFile::encrypt()` sowie `decrypt()` mit Passwort, weil das
+  AppArmor-Profil von qpdf die Argumentdatei ohne Endung sperrte.
+- **Fehler behoben:** `TifFile::repair()` benannte eine Datei ohne Endung in den falschen Ordner um und ließ die Quelle
+  nach einer gescheiterten Konvertierung unter dem neuen Namen zurück.
+- **Verhaltensänderung:** Ohne `ext-exif` liefert `ImageRedactHelper` für JPEG mit EXIF-Daten null; bisher konnte der
+  Balken bei gedrehten Aufnahmen neben der Stelle liegen.
+- `OfficeHelper` benutzt die gemeinsame Profilvorlage nur, wenn sie dem eigenen Benutzer gehört und für andere
+  geschlossen ist.
+
+**Kryptografie und Security-Helfer**
+
+- `CryptoHelper::decrypt()` lehnt bei CBC einen IV ab, der nicht 16 Byte lang ist. Das Format ist unverändert,
+  gespeicherte Chiffrate bleiben lesbar.
+- **Fehler behoben:** `encrypt()`, `secureHash()`, `createHmac()`, `rsaEncrypt()` und `rsaSign()` lehnten den Text `0`
+  als leer ab.
+- **Verhaltensänderung:** `SecurityHelper::checkRateLimit()` zählt gleichzeitige Anfragen unter einer Sperre. Ist der
+  Zähler unlesbar oder gehört er einem anderen Benutzer, lehnt die Prüfung ab, statt von vorn zu zählen.
+- **Verhaltensänderung:** Das CSRF-Geheimnis aus dem Temp-Ordner gilt nur, wenn die Datei dem eigenen Benutzer gehört und
+  für andere geschlossen ist. Lässt es sich nicht ablegen, gilt es nur für den laufenden Prozess: dann `CSRF_SECRET` setzen.
+
+**Paket**
+
+- `composer.json` nennt jetzt alle Erweiterungen, die das Paket ohne Ersatz braucht: zusätzlich `ctype`, `iconv`,
+  `mbstring` und `simplexml`. `openssl` steht für `CryptoHelper` unter `suggest`.
 
 ### 2.31.0 — Grenzen für XLSX, strenge Datumsprüfung, CSV ohne doppelte Kodierung
 

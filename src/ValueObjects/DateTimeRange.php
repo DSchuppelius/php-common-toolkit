@@ -12,13 +12,13 @@ declare(strict_types=1);
 
 namespace CommonToolkit\ValueObjects;
 
+use CommonToolkit\Helper\Data\DateHelper;
 use DateTimeImmutable;
 use DateTimeInterface;
 use ERRORToolkit\Traits\ErrorLog;
 use InvalidArgumentException;
 use JsonSerializable;
 use Stringable;
-use Throwable;
 
 /**
  * Immutables, halboffenes Zeitintervall: [start, end).
@@ -217,10 +217,7 @@ final class DateTimeRange implements JsonSerializable, Stringable {
      * Zeitpunkt-String parsen, Fehler als InvalidArgumentException.
      */
     private static function parse(string $instant): DateTimeImmutable {
-        try {
-            return new DateTimeImmutable($instant);
-        } catch (Throwable $e) {
-            return self::logErrorAndThrow(InvalidArgumentException::class, "Nicht deutbarer Zeitpunkt: '$instant' ({$e->getMessage()})");
-        }
+        return DateHelper::parseAbsolute($instant)
+            ?? self::logErrorAndThrow(InvalidArgumentException::class, "Nicht deutbarer Zeitpunkt: '$instant'");
     }
 }

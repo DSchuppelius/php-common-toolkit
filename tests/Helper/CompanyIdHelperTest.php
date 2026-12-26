@@ -249,4 +249,36 @@ class CompanyIdHelperTest extends BaseTestCase {
         $this->assertNull(CompanyIdHelper::extractHRNumber('USt-IdNr. DE123456789'));
         $this->assertNull(CompanyIdHelper::extractHRNumber('SHRB 12345'));
     }
+
+    /** Wer fremde Zeichen abstreift, hält beliebigen Text mit passender Ziffernzahl für eine Nummer. */
+    public function test_numbers_with_foreign_characters_are_rejected(): void {
+        $this->assertFalse(CompanyIdHelper::validateEAN('abc4006381333931xyz'));
+        $this->assertFalse(CompanyIdHelper::isEAN('abc4006381333931xyz'));
+        $this->assertFalse(CompanyIdHelper::isGLN('GLN4012345000016'));
+        $this->assertFalse(CompanyIdHelper::validateGLN('4012345000016?'));
+        $this->assertFalse(CompanyIdHelper::isDUNS('Tel. 123456789'));
+        $this->assertFalse(CompanyIdHelper::isLEI('529900RDKKCVES7WJZ75!'));
+        $this->assertFalse(CompanyIdHelper::validateEAN("4006381333931\n"));
+    }
+
+    public function test_numbers_with_common_separators_are_accepted(): void {
+        $this->assertTrue(CompanyIdHelper::validateEAN('4 006381 333931'));
+        $this->assertTrue(CompanyIdHelper::isEAN('4-006381-333931'));
+        $this->assertTrue(CompanyIdHelper::validateGLN(CompanyIdHelper::formatGLN('4012345000016')));
+        $this->assertTrue(CompanyIdHelper::isDUNS(CompanyIdHelper::formatDUNS('123456789')));
+        $this->assertTrue(CompanyIdHelper::isDUNS("123\u{00A0}456\u{00A0}789"));
+        $this->assertTrue(CompanyIdHelper::isLEI(CompanyIdHelper::formatLEI('529900RDKKCVES7WJZ75')));
+    }
+
+    /** § 1 Abs. 1 WIdV: DE, neun Ziffern und das fünfstellige Unterscheidungsmerkmal nach dem Bindestrich. */
+    public function test_is_w_id_nr_with_distinguishing_feature(): void {
+        $this->assertTrue(CompanyIdHelper::isWIdNr('DE123456789-00001'));
+        $this->assertTrue(CompanyIdHelper::isWIdNr('de 123 456 789 - 00001'));
+
+        $this->assertFalse(CompanyIdHelper::isWIdNr('DE12345678900001'));
+        $this->assertFalse(CompanyIdHelper::isWIdNr('DE123456789-0001'));
+        $this->assertFalse(CompanyIdHelper::isWIdNr('DE123456789-'));
+        $this->assertFalse(CompanyIdHelper::isWIdNr('DE123456789/00001'));
+        $this->assertFalse(CompanyIdHelper::isWIdNr("DE123456789-00001\n"));
+    }
 }

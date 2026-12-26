@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace CommonToolkit\Entities\HTML;
 
+use InvalidArgumentException;
+
 /**
  * Repräsentiert ein vollständiges HTML-Dokument.
  *
@@ -38,7 +40,7 @@ class Document {
     /** @var Element[] Style-Blöcke im Head */
     private array $styles = [];
 
-    /** @var Element[] Inhalt des Body */
+    /** @var array<Element|string> Inhalt des Body: Elemente und der Text zwischen ihnen */
     private array $body = [];
 
     /** @var Element[] Script-Tags am Ende des Body */
@@ -107,10 +109,21 @@ class Document {
     }
 
     /**
+     * Elemente des Body; Text, der direkt im Body steht, gibt {@see getBodyNodes()}.
+     *
      * @return Element[]
      */
     public function getBody(): array {
-        return $this->body;
+        return array_values(array_filter($this->body, static fn (Element|string $node): bool => $node instanceof Element));
+    }
+
+    /**
+     * Texte und Elemente des Body in Dokumentreihenfolge.
+     *
+     * @return list<Element|string>
+     */
+    public function getBodyNodes(): array {
+        return array_values($this->body);
     }
 
     /**
@@ -209,6 +222,17 @@ class Document {
     }
 
     /**
+     * Gibt eine neue Instanz mit zusätzlichen Texten und Elementen im Body zurück.
+     *
+     * @param array<Element|string> $nodes
+     */
+    public function withBodyNodes(array $nodes): self {
+        $clone = clone $this;
+        $clone->body = array_merge($clone->body, $nodes);
+        return $clone;
+    }
+
+    /**
      * Gibt eine neue Instanz mit zusätzlichem Body-Script zurück.
      */
     public function withBodyScript(Element $script): self {
@@ -237,6 +261,8 @@ class Document {
 
     /**
      * Rendert das vollständige HTML-Dokument.
+     *
+     * @throws InvalidArgumentException Bei einem Tag- oder Attributnamen, der aus seiner Stelle ausbricht
      */
     public function render(bool $pretty = true): string {
         $newline = $pretty ? "\n" : '';
@@ -246,11 +272,7 @@ class Document {
 
         // HTML-Tag mit Attributen
         $htmlAttrs = array_merge(['lang' => $this->lang], $this->htmlAttributes);
-        $html .= '<html';
-        foreach ($htmlAttrs as $name => $value) {
-            $html .= ' ' . htmlspecialchars($name) . '="' . htmlspecialchars($value) . '"';
-        }
-        $html .= '>' . $newline;
+        $html .= '<html' . Element::renderAttributes($htmlAttrs) . '>' . $newline;
 
         // Head
         $html .= $indent . '<head>' . $newline;
@@ -279,15 +301,14 @@ class Document {
         $html .= $indent . '</head>' . $newline;
 
         // Body
-        $html .= $indent . '<body';
-        foreach ($this->bodyAttributes as $name => $value) {
-            $html .= ' ' . htmlspecialchars($name) . '="' . htmlspecialchars($value) . '"';
-        }
-        $html .= '>' . $newline;
+        $html .= $indent . '<body' . Element::renderAttributes($this->bodyAttributes) . '>' . $newline;
 
-        foreach ($this->body as $element) {
-            $html .= $element->render($pretty, 2);
+        // Neben Text wäre Einrückung sichtbarer Leerraum.
+        $mixed = array_filter($this->body, is_string(...)) !== [];
+        foreach ($this->body as $node) {
+            $html .= is_string($node) ? htmlspecialchars($node) : $node->render($pretty && !$mixed, 2);
         }
+        $html .= $mixed ? $newline : '';
 
         foreach ($this->bodyScripts as $script) {
             $html .= $indent . $indent . $script->renderRaw(false) . $newline;

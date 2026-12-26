@@ -361,9 +361,11 @@ class NumberHelper {
      *
      * @param string|null $value Der zu normalisierende Wert; null (Feld fehlt) bleibt null.
      * @param CountryCode|null $country Optionales Land für länder-spezifische Erkennung.
+     * @param bool $debitCreditSuffix Bei true gilt das Kennzeichen aus Kontoauszügen ("123,45 S" = Soll, negativ;
+     *                                "123,45 H" = Haben); bei false ist ein solcher Wert keine Zahl.
      * @return numeric-string|null Kanonischer Punkt-Dezimal-String oder null.
      */
-    public static function normalizeDecimalStringOrNull(?string $value, ?CountryCode $country = null): ?string {
+    public static function normalizeDecimalStringOrNull(?string $value, ?CountryCode $country = null, bool $debitCreditSuffix = true): ?string {
         if ($value === null) {
             return null;
         }
@@ -417,7 +419,7 @@ class NumberHelper {
 
         // Deutsches Soll-/Haben-Suffix aus Bankauszügen: "123,45 S" = Soll (negativ),
         // "123,45 H" = Haben (positiv). Greift nur, wenn direkt davor eine Ziffer steht.
-        if (preg_match('/^(.*\d)\s*([SsHh])$/u', $value, $m)) {
+        if ($debitCreditSuffix && preg_match('/^(.*\d)\s*([SsHh])$/u', $value, $m)) {
             if (strcasecmp($m[2], 'S') === 0) {
                 $negative = true;
             }
@@ -884,7 +886,7 @@ class NumberHelper {
 
     /**
      * Konvertiert eine Zahl in Worte (deutsch).
-     * Unterstützt Zahlen von 0 bis 999.999.999.999.
+     * Deckt den ganzen Wertebereich von int ab (Trillionen).
      *
      * @param int $number Die Zahl.
      * @param bool $capitalize Ersten Buchstaben groß (Standard: false).
@@ -896,7 +898,6 @@ class NumberHelper {
         }
 
         $isNegative = $number < 0;
-        $number = abs($number);
 
         $ones = [
             '',
@@ -956,26 +957,20 @@ class NumberHelper {
         $endsInOne = static fn (int $group): bool => $group % 100 === 1;
         $withoutS = static fn (string $words): string => substr($words, 0, -1);
 
-        // Millionen und Milliarden sind Substantive und stehen als eigene Wörter.
+        // Ab der Million sind es Substantive und stehen als eigene Wörter. Gerechnet wird
+        // mit negativem Rest, weil der Betrag von PHP_INT_MIN nicht in int passt.
+        $rest = $isNegative ? $number : -$number;
         $parts = [];
-
-        // Milliarden
-        if ($number >= 1_000_000_000) {
-            $billions = (int) ($number / 1_000_000_000);
-            $parts[] = $endsInOne($billions)
-                ? $withoutS($convertBelow1000($billions)) . 'e Milliarde'
-                : $convertBelow1000($billions) . ' Milliarden';
-            $number %= 1_000_000_000;
+        foreach ([10 ** 18 => 'Trillion', 10 ** 15 => 'Billiarde', 10 ** 12 => 'Billion', 10 ** 9 => 'Milliarde', 10 ** 6 => 'Million'] as $value => $noun) {
+            $group = -intdiv($rest, $value);
+            $rest %= $value;
+            if ($group > 0) {
+                $parts[] = $endsInOne($group)
+                    ? $withoutS($convertBelow1000($group)) . 'e ' . $noun
+                    : $convertBelow1000($group) . ' ' . $noun . (str_ends_with($noun, 'e') ? 'n' : 'en');
+            }
         }
-
-        // Millionen
-        if ($number >= 1_000_000) {
-            $millions = (int) ($number / 1_000_000);
-            $parts[] = $endsInOne($millions)
-                ? $withoutS($convertBelow1000($millions)) . 'e Million'
-                : $convertBelow1000($millions) . ' Millionen';
-            $number %= 1_000_000;
-        }
+        $number = -$rest;
 
         // Tausender und Rest bilden ein Wort.
         $below = '';
@@ -1461,21 +1456,22 @@ class NumberHelper {
      * @return numeric-string Die Summe.
      */
     public static function sumPrecise(array $numbers, int $scale = 0, RoundingMode $mode = RoundingMode::Truncate): string {
+        $operands = array_map(self::numericOperand(...), $numbers);
         if ($mode === RoundingMode::Truncate) {
             $result = '0';
-            foreach ($numbers as $number) {
-                $result = bcadd($result, self::numericOperand($number), $scale);
+            foreach ($operands as $operand) {
+                $result = bcadd($result, $operand, $scale);
             }
             return $result;
         }
 
         $work = $scale;
-        foreach ($numbers as $number) {
-            $work = max($work, self::decimalScale(trim((string) $number)));
+        foreach ($operands as $operand) {
+            $work = max($work, self::decimalScale(trim($operand)));
         }
         $result = '0';
-        foreach ($numbers as $number) {
-            $result = bcadd($result, self::numericOperand($number), $work);
+        foreach ($operands as $operand) {
+            $result = bcadd($result, $operand, $work);
         }
         return self::roundPrecise($result, $scale, $mode);
     }
@@ -1495,16 +1491,17 @@ class NumberHelper {
             return '0';
         }
 
+        $operands = array_map(self::numericOperand(...), $numbers);
         $work = $scale;
         if ($mode !== RoundingMode::Truncate) {
-            foreach ($numbers as $number) {
-                $work = max($work, self::decimalScale(trim((string) $number)));
+            foreach ($operands as $operand) {
+                $work = max($work, self::decimalScale(trim($operand)));
             }
         }
 
-        $result = self::numericOperand(array_shift($numbers));
-        foreach ($numbers as $number) {
-            $result = bcsub($result, self::numericOperand($number), $work);
+        $result = array_shift($operands);
+        foreach ($operands as $operand) {
+            $result = bcsub($result, $operand, $work);
         }
         return $mode === RoundingMode::Truncate ? $result : self::roundPrecise($result, $scale, $mode);
     }
@@ -1577,20 +1574,10 @@ class NumberHelper {
     // ==================== Präzise Rundung / Vorzeichen / Verteilung ====================
 
     /**
-     * Bekräftigt den numeric-string-Typ nach String-Operationen (trim/substr/ltrim/
-     * Konkatenation), die den Typ für die statische Analyse auf `string` verbreitern.
-     * Der Wert ist in allen Aufrufkontexten bereits numerisch; der Fallback greift nie.
-     *
-     * @return numeric-string
-     */
-    private static function asNumericString(string $value): string {
-        return is_numeric($value) ? $value : '0';
-    }
-
-    /**
      * Zahl eines Precise-Aufrufs als numeric-string. Was keine Zahl ist - auch
      * INF und NAN, die ein float als "INF"/"NAN" liefert - scheitert hier mit
      * derselben Fehlerklasse wie bisher in bcmath, statt als 0 weiterzurechnen.
+     * Ein float in Exponentialschreibweise wird ausgeschrieben, bcmath läse ihn nicht.
      *
      * @return numeric-string
      */
@@ -1600,7 +1587,7 @@ class NumberHelper {
             throw new \ValueError(sprintf('Keine endliche Zahl: "%s"', $text));
         }
 
-        return $text;
+        return is_float($value) && str_contains($text, 'E') ? self::normalizeDecimalStringOrNull($text) ?? $text : $text;
     }
 
     /**
@@ -1632,12 +1619,12 @@ class NumberHelper {
 
         $value = trim($value);
         $negative = str_starts_with($value, '-');
-        $abs = self::asNumericString($negative ? substr($value, 1) : ltrim($value, '+'));
+        $abs = self::numericOperand($negative ? substr($value, 1) : ltrim($value, '+'));
 
         $work = max(self::decimalScale($abs), $scale + 1);
         $truncated = bcadd($abs, '0', $scale);          // Betrag Richtung Null gekürzt
         $rest = bcsub($abs, $truncated, $work);         // exakter Rest jenseits der Zielskala
-        $half = self::asNumericString('0.' . str_repeat('0', $scale) . '5');   // 0,5 · 10^-scale
+        $half = self::numericOperand('0.' . str_repeat('0', $scale) . '5');   // 0,5 · 10^-scale
 
         $roundUp = match ($mode) {
             RoundingMode::Truncate => false,
@@ -1649,7 +1636,7 @@ class NumberHelper {
         };
 
         if ($roundUp) {
-            $ulp = self::asNumericString($scale === 0 ? '1' : '0.' . str_repeat('0', $scale - 1) . '1');
+            $ulp = self::numericOperand($scale === 0 ? '1' : '0.' . str_repeat('0', $scale - 1) . '1');
             $truncated = bcadd($truncated, $ulp, $scale);
         }
 
@@ -1684,7 +1671,7 @@ class NumberHelper {
      */
     public static function absPrecise(string $value): string {
         $value = trim($value);
-        return self::asNumericString(str_starts_with($value, '-') ? substr($value, 1) : ltrim($value, '+'));
+        return self::numericOperand(str_starts_with($value, '-') ? substr($value, 1) : ltrim($value, '+'));
     }
 
     /**
@@ -1694,7 +1681,7 @@ class NumberHelper {
      * @return numeric-string Das Negative von `$value`.
      */
     public static function negatePrecise(string $value): string {
-        $value = self::asNumericString(trim($value));
+        $value = self::numericOperand(trim($value));
         return bcmul($value, '-1', self::decimalScale($value));
     }
 
@@ -1705,7 +1692,7 @@ class NumberHelper {
      * @return int -1, 0 oder 1.
      */
     public static function signPrecise(string $value): int {
-        return bccomp(self::asNumericString(trim($value)), '0', self::decimalScale(trim($value)));
+        return bccomp(self::numericOperand(trim($value)), '0', self::decimalScale(trim($value)));
     }
 
     /**
@@ -1715,7 +1702,7 @@ class NumberHelper {
      * @param int|null       $scale Vergleichsskala; null = volle Präzision des Werts.
      */
     public static function isZeroPrecise(string $value, ?int $scale = null): bool {
-        $value = self::asNumericString(trim($value));
+        $value = self::numericOperand(trim($value));
         return bccomp($value, '0', $scale ?? self::decimalScale($value)) === 0;
     }
 
@@ -1726,7 +1713,7 @@ class NumberHelper {
      * @param int|null       $scale Vergleichsskala; null = volle Präzision des Werts.
      */
     public static function isPositivePrecise(string $value, ?int $scale = null): bool {
-        $value = self::asNumericString(trim($value));
+        $value = self::numericOperand(trim($value));
         return bccomp($value, '0', $scale ?? self::decimalScale($value)) > 0;
     }
 
@@ -1737,7 +1724,7 @@ class NumberHelper {
      * @param int|null       $scale Vergleichsskala; null = volle Präzision des Werts.
      */
     public static function isNegativePrecise(string $value, ?int $scale = null): bool {
-        $value = self::asNumericString(trim($value));
+        $value = self::numericOperand(trim($value));
         return bccomp($value, '0', $scale ?? self::decimalScale($value)) < 0;
     }
 
@@ -1866,7 +1853,7 @@ class NumberHelper {
         }
 
         $negative = self::isNegativePrecise($total);
-        $absTotal = self::absPrecise(self::asNumericString(trim($total)));
+        $absTotal = self::absPrecise(self::numericOperand(trim($total)));
         $work = $scale + 8;
 
         $weightStrings = array_map(self::numericOperand(...), array_values($weights));
@@ -1887,7 +1874,7 @@ class NumberHelper {
             $allocated = bcadd($allocated, $floor, $scale);
         }
 
-        $ulp = self::asNumericString($scale === 0 ? '1' : '0.' . str_repeat('0', $scale - 1) . '1');
+        $ulp = self::numericOperand($scale === 0 ? '1' : '0.' . str_repeat('0', $scale - 1) . '1');
         $remainder = bcsub($absTotal, $allocated, $scale);
         $steps = (int) bcdiv($remainder, $ulp, 0);
 

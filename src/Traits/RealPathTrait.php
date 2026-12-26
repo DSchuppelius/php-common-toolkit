@@ -32,7 +32,8 @@ trait RealPathTrait {
      * @return string Der reale Pfad.
      */
     public static function getRealPath(string $path): string {
-        // Windows-reservierte Gerätenamen nicht auflösen (auch auf Linux für Samba-Kompatibilität)
+        // Windows-Gerätenamen bleiben auf jedem System stehen: Die Schreibwege prüfen den Namen erst
+        // nach der Auflösung und beschrieben sonst durch einen Link `aux.txt` dessen Ziel.
         if (File::isWindowsReservedName($path)) {
             return self::logDebugAndReturn($path, "Windows-reservierter Gerätename, Pfad nicht aufgelöst: $path");
         }

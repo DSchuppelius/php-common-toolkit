@@ -61,7 +61,7 @@ class BankHelper {
      * @return bool True, wenn die BLZ gültig ist, andernfalls false.
      */
     public static function isBLZ(?string $value): bool {
-        return $value !== null && preg_match("/^[0-9]{8}\$/", $value) === 1;
+        return $value !== null && preg_match('/^[0-9]{8}$/D', $value) === 1;
     }
 
     /**
@@ -71,7 +71,7 @@ class BankHelper {
      * @return bool True, wenn die Kontonummer gültig ist, andernfalls false.
      */
     public static function isKTO(?string $value): bool {
-        return $value !== null && preg_match("/^[0-9]{10}\$/", $value) === 1;
+        return $value !== null && preg_match('/^[0-9]{10}$/D', $value) === 1;
     }
 
     /**
@@ -433,7 +433,7 @@ class BankHelper {
      * @return bool True, wenn die IBAN anonymisiert ist, andernfalls false.
      */
     public static function isIBANAnon(?string $value): bool {
-        return $value !== null && preg_match("/^[A-Z]{2}XX[0-9]{11}XXXX[0-9]{3}\$/", $value) === 1;
+        return $value !== null && preg_match('/^[A-Z]{2}XX[0-9]{11}XXXX[0-9]{3}$/D', $value) === 1;
     }
 
     /**
@@ -452,7 +452,7 @@ class BankHelper {
      * @return bool True, wenn die BIC gültig ist, andernfalls false.
      */
     public static function isBIC(?string $value): bool {
-        if ($value === null || preg_match("/^[A-Z]{6}[2-9A-Z][0-9A-NP-Z]([A-Z0-9]{3}|x{3})?\$/", $value) !== 1) {
+        if ($value === null || preg_match('/^[A-Z]{6}[2-9A-Z][0-9A-NP-Z](?:[A-Z0-9]{3})?$/D', $value) !== 1) {
             return false;
         }
 
@@ -473,7 +473,7 @@ class BankHelper {
         if ($value === null || $value === '') {
             return false;
         }
-        return (bool) preg_match('/^' . self::BIC_REGEX . '$/i', $value);
+        return (bool) preg_match('/^' . self::BIC_REGEX . '$/iD', $value);
     }
 
     /**
@@ -522,31 +522,33 @@ class BankHelper {
      * Deutsche-Bank- und Commerzbank-Gruppe eine rechnerisch gültige, aber
      * nicht existierende IBAN.
      *
-     * @param string $blz Die Bankleitzahl (BLZ).
-     * @param string $kto Die Kontonummer (KTO).
+     * Die übrigen IBAN-Regeln der Bundesbank (BLZ-Ersetzungen, Spendenkonten,
+     * gesperrte Kombinationen, abweichendes Auffüllen) kennt die Methode NICHT, und
+     * ob es die BLZ gibt, prüft sie nicht: Die mitgelieferte BLZ-Datei führt kein
+     * Regelfeld. Das Ergebnis ist rechnerisch gültig, aber keine Auskunft der Bank –
+     * vor einer Zahlung gegen eine Angabe des Kontoinhabers prüfen.
+     *
+     * @param string $blz Die Bankleitzahl (BLZ), achtstellig; Trennzeichen sind erlaubt.
+     * @param string $kto Die Kontonummer (KTO), ein- bis zehnstellig; Trennzeichen sind erlaubt.
      * @return string Die generierte IBAN.
-     * @throws InvalidArgumentException Bei ungültiger BLZ oder Kontonummer.
+     * @throws InvalidArgumentException Bei unvollständiger BLZ oder leerer bzw. zu langer Kontonummer.
      */
     public static function generateGermanIBAN(string $blz, string $kto): string {
         // Entferne nicht-numerische Zeichen und normalisiere
         $blzClean = preg_replace('/[^0-9]/', '', $blz) ?? '';
         $ktoClean = preg_replace('/[^0-9]/', '', $kto) ?? '';
 
-        $ktoClean = self::applySubAccountRule($blzClean, $ktoClean);
+        // Eine BLZ ist immer achtstellig; aufgefüllt entstünde die IBAN einer anderen Bank.
+        if (!self::isBLZ($blzClean)) {
+            self::logErrorAndThrow(InvalidArgumentException::class, "Ungültige BLZ: '$blz' (nach Normalisierung: '$blzClean')");
+        }
 
-        // Padding auf Standardlängen
-        $blzPadded = str_pad($blzClean, 8, '0', STR_PAD_LEFT);
-        $ktoPadded = str_pad($ktoClean, 10, '0', STR_PAD_LEFT);
-
-        // Validierung mit Helper-Funktionen
-        if (!self::isBLZ($blzPadded)) {
-            self::logErrorAndThrow(InvalidArgumentException::class, "Ungültige BLZ: '$blz' (nach Normalisierung: '$blzPadded')");
-        } elseif (!self::isKTO($ktoPadded)) {
+        $ktoPadded = str_pad(self::applySubAccountRule($blzClean, $ktoClean), 10, '0', STR_PAD_LEFT);
+        if ($ktoClean === '' || !self::isKTO($ktoPadded)) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Ungültige Kontonummer: '$kto' (nach Normalisierung: '$ktoPadded')");
         }
 
-        $account = $blzPadded . $ktoPadded;
-        return self::generateIBAN('DE', $account);
+        return self::generateIBAN('DE', $blzClean . $ktoPadded);
     }
 
     /**
@@ -575,7 +577,7 @@ class BankHelper {
             return $kto;
         }
 
-        $bic = self::bicFromBLZ(str_pad($blz, 8, '0', STR_PAD_LEFT));
+        $bic = self::bicFromBLZ($blz);
         if ($bic === null) {
             return $kto;
         }
@@ -593,7 +595,7 @@ class BankHelper {
      * Generiert eine IBAN für ein bestimmtes Land und eine Kontonummer.
      *
      * @param CountryCode|string $countryCode Der Ländercode (z.B. 'DE' für Deutschland).
-     * @param string $accountNumber Die Kontonummer (BBAN).
+     * @param string $accountNumber Die Kontonummer (BBAN); Kleinbuchstaben werden groß.
      * @return string Die generierte IBAN.
      * @throws InvalidArgumentException Bei unbekanntem Land, falscher Länge oder anderen Zeichen als A-Z und 0-9.
      */
@@ -611,11 +613,12 @@ class BankHelper {
             self::logErrorAndThrow(InvalidArgumentException::class, "Land '{$country->value}' unterstützt kein IBAN-System.");
         }
 
+        $accountNumber = strtoupper($accountNumber);
         $expectedLength = $ibanLength - 4; // ohne Prüfziffer und Länderkennung
         if (strlen($accountNumber) !== $expectedLength) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Die Kontonummer hat nicht die richtige Länge ($expectedLength) für {$country->value}. Eingabe: '$accountNumber'");
         }
-        if (preg_match('/^[A-Za-z0-9]+$/', $accountNumber) !== 1) {
+        if (preg_match('/^[A-Z0-9]+$/D', $accountNumber) !== 1) {
             self::logErrorAndThrow(InvalidArgumentException::class, "Die Kontonummer enthält andere Zeichen als A-Z und 0-9. Eingabe: '$accountNumber'");
         }
 
@@ -774,7 +777,7 @@ class BankHelper {
      * Eindeutig nur, wenn genau eine achtstellige BIC "<Code>NL??" geführt wird.
      */
     private static function bicFromNlBankCode(string $bankCode): ?string {
-        if (preg_match('/^[A-Z]{4}$/', $bankCode) !== 1) {
+        if (preg_match('/^[A-Z]{4}$/D', $bankCode) !== 1) {
             return null;
         }
         $matches = [];
