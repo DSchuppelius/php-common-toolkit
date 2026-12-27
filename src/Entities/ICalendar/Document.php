@@ -84,12 +84,12 @@ final class Document {
 
     /**
      * Instances of a series that overlap the window: ending after $from (or,
-     * without end, starting after it) and starting before $until. EXDATEs are
-     * removed, overrides (RECURRENCE-ID) replace their instance; a group
-     * without RRULE yields its events as they are.
+     * without end, starting after it) and starting before $until. RDATEs are
+     * added, EXDATEs removed, overrides (RECURRENCE-ID) replace their instance;
+     * a group without RRULE and RDATE yields its events as they are.
      *
      * Of a series whose rule {@see RecurrenceRule} rejects, only the dates the
-     * file itself names remain: DTSTART and the overrides. A warning is logged;
+     * file itself names remain: DTSTART, RDATEs and the overrides. A warning is logged;
      * to tell the user, check {@see Component::getRecurrenceRule()} beforehand.
      *
      * @param list<Event> $group
@@ -102,7 +102,7 @@ final class Document {
             $recurrenceId = $event->getRecurrenceId($zone);
             if ($recurrenceId !== null) {
                 $overrides[$recurrenceId->getTimestamp()] = $event;
-            } elseif ($event->has('RRULE')) {
+            } elseif ($event->has('RRULE') || $event->has('RDATE')) {
                 $master = $event;
             }
         }
@@ -138,6 +138,23 @@ final class Document {
         }
 
         $starts = $rule === null ? self::namedStarts($start, $overrides) : self::instances($rule, $start, $length ?? 0, $overrides, $from, $until, $zone);
+        $periodEnds = [];
+        $additional = $master->getRecurrenceDates($zone);
+        if ($additional !== []) {
+            $byTimestamp = [];
+            foreach ($starts as $instance) {
+                $byTimestamp[$instance->getTimestamp()] = $instance;
+            }
+            foreach ($additional as $date) {
+                $key = $date['start']->getTimestamp();
+                $byTimestamp[$key] ??= $start->setTimestamp($key);
+                if ($date['end'] !== null) {
+                    $periodEnds[$key] = $date['end']->setTimezone($start->getTimezone());
+                }
+            }
+            ksort($byTimestamp);
+            $starts = array_values($byTimestamp);
+        }
         foreach ($starts as $instance) {
             if (count($out) >= $max) {
                 break;
@@ -148,7 +165,9 @@ final class Document {
             }
             $event = $overrides[$key] ?? $master;
             $instanceStart = isset($overrides[$key]) ? ($event->getStart($zone) ?? $instance) : $instance;
-            $instanceEnd = isset($overrides[$key]) ? $event->getEnd($zone) : ($length !== null ? $instance->setTimestamp($instance->getTimestamp() + $length) : null);
+            $instanceEnd = isset($overrides[$key])
+                ? $event->getEnd($zone)
+                : ($periodEnds[$key] ?? ($length !== null ? $instance->setTimestamp($instance->getTimestamp() + $length) : null));
             if (!self::overlaps($instanceStart, $instanceEnd, $from, $until)) {
                 continue;
             }

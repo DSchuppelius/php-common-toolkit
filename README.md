@@ -20,7 +20,7 @@ General-purpose PHP utility toolkit providing platform-agnostic helpers, CSV pro
 - **HTML to Text**: `StringHelper::htmlToText()` turns HTML (mail bodies, OneNote pages) into readable text — paragraphs, `<br>`, table rows and list items become lines (`- ` bullets), scripts, styles and comments are dropped, entities are decoded; `::stripHtml()` remains the single-line variant; optional link targets (`Text (https://…)`, only http/https/mailto) and blank lines between paragraphs
 - **HTML Sanitizer**: `HTMLSanitizer` rebuilds untrusted HTML from an immutable allowlist (`HTMLSanitizerPolicy`, preset `richText()`), checks link targets (`HTMLSanitizer::allowsHref()`), enforces byte/tag/depth limits and gives the same safety on `Dom\HTMLDocument` (PHP ≥ 8.4) and libxml2
 - **Person Names**: `PersonNameHelper::split()` breaks a free-text name into salutation (`mr`/`ms`, German, English, French, Spanish, Italian), academic title, first name, middle names and last name (particles such as von/van/de start the last name, "Last, First" is recognised); `::splitSalutation()` separates a salutation line such as "Herr Dr."; `::join()` reassembles a name without the salutation
-- **iCalendar**: `ICalendarParser` reads `.ics` data (folding, escapes, TZID incl. Windows names, all-day, DURATION); `Document::expand()` resolves series (RRULE DAILY/WEEKLY/MONTHLY/YEARLY with BYDAY/BYMONTHDAY/BYMONTH/BYSETPOS, EXDATE, RECURRENCE-ID); `Document::getMethod()` gives the iTIP method (REQUEST, REPLY, CANCEL …) and `Event::getSequence()` the revision for scheduling messages; `Document::getTodos()` gives the VTODOs (due, completion, progress, priority, class, RELATED-TO) with the same date rules
+- **iCalendar**: `ICalendarParser` reads `.ics` data (folding, escapes, TZID incl. Windows names, all-day, DURATION); `Document::expand()` resolves series (RRULE DAILY/WEEKLY/MONTHLY/YEARLY with BYDAY/BYMONTHDAY/BYMONTH/BYSETPOS, RDATE, EXDATE, RECURRENCE-ID); `Document::getMethod()` gives the iTIP method (REQUEST, REPLY, CANCEL …) and `Event::getSequence()` the revision for scheduling messages; `Document::getTodos()` gives the VTODOs (due, completion, progress, priority, class, RELATED-TO) with the same date rules
 - **Creditor Reference (ISO 11649)**: `CreditorReferenceHelper::create()` / `::isValid()` / `::format()` / `::extract()` — build RF references from an identifier, check MOD 97-10 digits, print in groups of four and find them in remittance text
 - **Check Digits (ISO/IEC 7064 MOD 97-10)**: `CheckDigitHelper::mod97CheckDigits()` / `::isValidMod97()` / `::mod97Remainder()` — the arithmetic behind IBAN, RF reference, SEPA creditor identifier, LEI and Leitweg-ID (letters A = 10 … Z = 35, either case); the format helpers above use it
 - **CEF (SIEM)**: `CEFGenerator::line()` writes Common Event Format lines with header and extension escaping
@@ -238,11 +238,11 @@ foreach ($document->getTodos() as $todo) {      // VTODO, gleiche Datumsregeln w
 ```
 
 Regeln, die nicht richtig aufzulösen wären (`BYWEEKNO`, `BYYEARDAY`, mehrere Uhrzeiten am Tag, unlesbare Teile), weist
-`getRecurrenceRule()` mit `InvalidArgumentException` ab. `Document::expand()` liefert dann nur DTSTART und die einzeln
-geänderten Termine; wer das anzeigen will, ruft `getRecurrenceRule()` vorher selbst auf.
+`getRecurrenceRule()` mit `InvalidArgumentException` ab. `Document::expand()` liefert dann nur DTSTART, die Termine aus
+`RDATE` und die einzeln geänderten; wer das anzeigen will, ruft `getRecurrenceRule()` vorher selbst auf.
 
 `Event` und `Todo` erben von `Component` (UID, SUMMARY, DESCRIPTION, DTSTART, STATUS, PRIORITY, CLASS,
-CATEGORIES, RELATED-TO, CREATED, LAST-MODIFIED, SEQUENCE, RRULE, EXDATE, RECURRENCE-ID und die Datumslogik).
+CATEGORIES, RELATED-TO, CREATED, LAST-MODIFIED, SEQUENCE, RRULE, RDATE, EXDATE, RECURRENCE-ID und die Datumslogik).
 Verschachtelte Komponenten wie VALARM bleiben außen vor. Outlook selbst exportiert kein VTODO
 ([MS-STANOICAL V0055](https://learn.microsoft.com/en-us/openspecs/exchange_standards/ms-stanoical/950b6393-abca-4678-a3ce-4bdc4c5a8974));
 Aufgaben aus Outlook kommen über Werkzeuge wie Outlook CalDav Synchronizer (DTSTART als Datum, DUE um 23:59:59
@@ -980,6 +980,15 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 📧 <info@schuppelius.org>
 
 ## Versions
+
+### 2.33.0
+
+- **Fehler behoben:** `Document::expand()` übernimmt die Zusatztermine einer Serie (`RDATE`, auch als `VALUE=PERIOD` mit
+  eigenem Ende); bisher fehlten sie ohne Hinweis. Eine Serie kann auch nur aus `RDATE` bestehen, ohne `RRULE`. Neu:
+  `Component::getRecurrenceDates()`.
+- **Fehler behoben:** `XmlHelper::xmlToArray()` endete mit einem `TypeError`, wenn das Wurzelelement Text enthielt, und
+  verwarf bei Mischinhalt alle Unterelemente, CDATA immer. Text neben Unterelementen oder Attributen und der Text der
+  Wurzel stehen unter `_value`.
 
 ### 2.32.0
 

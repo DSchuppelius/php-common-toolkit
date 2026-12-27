@@ -367,6 +367,10 @@ class XmlHelper extends HelperAbstract {
     /**
      * Konvertiert XML zu einem assoziativen Array.
      *
+     * Text neben Attributen oder Unterelementen steht unter `_value`, ebenso der Text
+     * eines Wurzelelements, das sonst nichts enthält. Bei Mischinhalt sind die Textstücke
+     * mit einem Leerzeichen verbunden; ihre Stellung zwischen den Elementen geht verloren.
+     *
      * @param string $xml Der XML-String
      * @param bool $preserveAttributes Ob Attribute beibehalten werden sollen
      * @return array<string, mixed> Das konvertierte Array
@@ -376,7 +380,9 @@ class XmlHelper extends HelperAbstract {
         $doc = new DOMDocument;
         self::loadOrThrow($doc, $xml);
 
-        return self::nodeToArray($doc->documentElement, $preserveAttributes);
+        $result = self::nodeToArray($doc->documentElement, $preserveAttributes);
+
+        return is_array($result) ? $result : ['_value' => $result];
     }
 
     /**
@@ -415,17 +421,24 @@ class XmlHelper extends HelperAbstract {
 
         if ($node->hasChildNodes()) {
             $children = [];
+            $texts = [''];
 
             foreach ($node->childNodes as $child) {
-                if ($child->nodeType === XML_TEXT_NODE) {
-                    $text = trim($child->textContent);
-                    if ($text !== '') {
-                        return empty($result) ? $text : array_merge($result, ['_value' => $text]);
-                    }
+                if ($child->nodeType === XML_TEXT_NODE || $child->nodeType === XML_CDATA_SECTION_NODE) {
+                    // Text und CDATA nebeneinander sind ein Stück
+                    $texts[array_key_last($texts)] .= $child->textContent;
                 } elseif ($child->nodeType === XML_ELEMENT_NODE) {
-                    $childArray = self::nodeToArray($child, $preserveAttributes);
-                    $children[$child->nodeName][] = $childArray;
+                    $children[$child->nodeName][] = self::nodeToArray($child, $preserveAttributes);
+                    $texts[] = '';
                 }
+            }
+
+            $text = implode(' ', array_filter(array_map(trim(...), $texts), static fn (string $part): bool => $part !== ''));
+            if ($text !== '') {
+                if ($result === [] && $children === []) {
+                    return $text;
+                }
+                $result['_value'] = $text;
             }
 
             foreach ($children as $name => $values) {
