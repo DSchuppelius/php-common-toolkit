@@ -4,25 +4,26 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "50255c33ea6f8715b23c0edcfbd289c6",
+    "content-hash": "1f9a18495799b313bd155a9dcb7fd4c2",
     "packages": [
         {
             "name": "dschuppelius/php-config-toolkit",
-            "version": "v0.5.17",
+            "version": "v0.5.18",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DSchuppelius/php-config-toolkit.git",
-                "reference": "ab04519150fc120ffec9ddd381ac2e739c1d86af"
+                "reference": "9a23d068dcf867a3f4aff94b96ddb7c9ff247df2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DSchuppelius/php-config-toolkit/zipball/ab04519150fc120ffec9ddd381ac2e739c1d86af",
-                "reference": "ab04519150fc120ffec9ddd381ac2e739c1d86af",
+                "url": "https://api.github.com/repos/DSchuppelius/php-config-toolkit/zipball/9a23d068dcf867a3f4aff94b96ddb7c9ff247df2",
+                "reference": "9a23d068dcf867a3f4aff94b96ddb7c9ff247df2",
                 "shasum": ""
             },
             "require": {
                 "dschuppelius/php-error-toolkit": "^2.8.1",
-                "php": ">=8.2 <8.7"
+                "php": ">=8.2 <8.7",
+                "psr/log": "^3.0"
             },
             "conflict": {
                 "daniel-jorg-schuppelius/php-pdf-toolkit": "<0.34.0",
@@ -57,29 +58,30 @@
                 "issues": "https://github.com/DSchuppelius/php-config-toolkit/issues",
                 "source": "https://github.com/DSchuppelius/php-config-toolkit"
             },
-            "time": "2026-12-25T10:13:07+00:00"
+            "time": "2026-12-26T19:54:15+00:00"
         },
         {
             "name": "dschuppelius/php-error-toolkit",
-            "version": "v2.10.0",
+            "version": "v2.12.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/DSchuppelius/php-error-toolkit.git",
-                "reference": "1f9ac91d2fdd6b3c75c5da27933477f48526d816"
+                "reference": "73211b0d3aae3e0f49a7ee0f013d43641d61ad66"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/1f9ac91d2fdd6b3c75c5da27933477f48526d816",
-                "reference": "1f9ac91d2fdd6b3c75c5da27933477f48526d816",
+                "url": "https://api.github.com/repos/DSchuppelius/php-error-toolkit/zipball/73211b0d3aae3e0f49a7ee0f013d43641d61ad66",
+                "reference": "73211b0d3aae3e0f49a7ee0f013d43641d61ad66",
                 "shasum": ""
             },
             "require": {
+                "ext-mbstring": "*",
                 "php": ">=8.2 <8.7",
                 "psr/log": "^3.0"
             },
             "require-dev": {
-                "illuminate/container": "^10.0|^11.0|^12.0",
-                "illuminate/support": "^10.0|^11.0|^12.0",
+                "illuminate/container": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/support": "^10.0|^11.0|^12.0|^13.0",
                 "laravel/pint": "^1.27",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.0",
@@ -119,7 +121,7 @@
                 "issues": "https://github.com/DSchuppelius/php-error-toolkit/issues",
                 "source": "https://github.com/DSchuppelius/php-error-toolkit"
             },
-            "time": "2026-12-25T16:02:03+00:00"
+            "time": "2026-12-26T19:55:35+00:00"
         },
         {
             "name": "maxmind-db/reader",
@@ -2222,5 +2224,5 @@
     "platform-overrides": {
         "php": "8.2.0"
     },
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.9.0"
 }

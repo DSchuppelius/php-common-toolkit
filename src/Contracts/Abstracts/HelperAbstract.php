@@ -36,13 +36,14 @@ abstract class HelperAbstract implements HelperInterface {
     }
 
     /**
-     * Setzt den Logger für die Klasse.
+     * Setzt den gemeinsamen Logger der erbenden Klassen, ohne Argument den der Konsole, falls noch
+     * keiner gesetzt ist. LoggerRegistry::resetLogger() nimmt ihn zurück.
      */
     public static function setLogger(?LoggerInterface $logger = null): void {
         if (!is_null($logger)) {
-            self::$logger = $logger;
+            self::holdClassLogger($logger);
         } elseif (is_null(self::$logger)) {
-            self::$logger = ConsoleLoggerFactory::getLogger();
+            self::holdClassLogger(ConsoleLoggerFactory::getLogger());
         }
     }
 
