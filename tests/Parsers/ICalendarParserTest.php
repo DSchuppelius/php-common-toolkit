@@ -340,4 +340,50 @@ class ICalendarParserTest extends BaseTestCase {
         $this->expectException(RuntimeException::class);
         ICalendarParser::fromString("BEGIN:VEVENT\nUID:x\nEND:VEVENT\n");
     }
+
+    /** @return list<Occurrence> */
+    private function june(string $lines): array {
+        $series = ICalendarParser::fromString($this->ics($lines))->getSeries();
+        $this->assertCount(1, $series);
+
+        return Document::expand($series[0], new DateTimeImmutable('2026-06-01', $this->berlin), new DateTimeImmutable('2026-07-01', $this->berlin), $this->berlin);
+    }
+
+    public function test_additional_dates_join_the_series(): void {
+        $occurrences = $this->june(
+            "BEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20260601T090000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"
+            // Zusatztermin in UTC, einer doppelt zur Regel, einer ausgenommen, einer vor dem Fenster
+            . "RDATE:20260603T120000Z\r\nRDATE;TZID=Europe/Berlin:20260608T090000,20260620T090000,20260515T090000\r\n"
+            . "EXDATE;TZID=Europe/Berlin:20260620T090000\r\nEND:VEVENT\r\n"
+        );
+
+        $this->assertSame(['2026-06-01 09:00', '2026-06-03 14:00', '2026-06-08 09:00'], $this->starts($occurrences));
+        $this->assertSame('2026-06-03 15:00 Europe/Berlin', $occurrences[1]->getEnd()?->format('Y-m-d H:i e'));
+    }
+
+    public function test_additional_dates_without_a_rule_and_with_an_override(): void {
+        $occurrences = $this->june(
+            "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Serie\r\nDTSTART;TZID=Europe/Berlin:20260601T090000\r\nDURATION:PT1H\r\n"
+            . "RDATE;TZID=Europe/Berlin:20260603T090000,20260605T090000\r\nEND:VEVENT\r\n"
+            . "BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Verlegt\r\nRECURRENCE-ID;TZID=Europe/Berlin:20260605T090000\r\nDTSTART;TZID=Europe/Berlin:20260606T110000\r\nEND:VEVENT\r\n"
+        );
+
+        $this->assertSame(['2026-06-01 09:00', '2026-06-03 09:00', '2026-06-06 11:00'], $this->starts($occurrences));
+        $this->assertSame('Verlegt', $occurrences[2]->getEvent()->getSummary());
+    }
+
+    public function test_a_period_brings_its_own_end(): void {
+        $occurrences = $this->june(
+            "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260601T090000Z\r\nDURATION:PT1H\r\n"
+            . "RDATE;VALUE=PERIOD:20260602T090000Z/PT3H,20260603T090000Z/20260603T093000Z\r\nEND:VEVENT\r\n"
+        );
+
+        $this->assertSame(['10:00', '12:00', '09:30'], array_map(static fn (Occurrence $o): ?string => $o->getEnd()?->format('H:i'), $occurrences));
+    }
+
+    public function test_additional_days_of_an_all_day_series(): void {
+        $occurrences = $this->june("BEGIN:VEVENT\r\nUID:a\r\nDTSTART;VALUE=DATE:20260601\r\nDTEND;VALUE=DATE:20260602\r\nRDATE;VALUE=DATE:20260610,20260612\r\nEND:VEVENT\r\n");
+
+        $this->assertSame(['2026-06-01 00:00', '2026-06-10 00:00', '2026-06-12 00:00'], $this->starts($occurrences));
+    }
 }

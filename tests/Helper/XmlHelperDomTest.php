@@ -51,4 +51,16 @@ class XmlHelperDomTest extends BaseTestCase {
     public function test_escape_produces_xml_entities_only(): void {
         $this->assertSame('a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos; ä', XmlHelper::escape('a & b <c> "d" \'e\' ä'));
     }
+
+    public function test_xml_to_array_keeps_text_and_elements_of_mixed_content(): void {
+        $this->assertSame(['_value' => 'Vor nach', 'b' => 'fett'], XmlHelper::xmlToArray('<p>Vor <b>fett</b> nach</p>'));
+        $this->assertSame(['p' => ['@id' => '1', '_value' => 'nach', 'b' => 'fett']], XmlHelper::xmlToArray('<x><p id="1"><b>fett</b> nach</p></x>'));
+    }
+
+    public function test_xml_to_array_reads_text_of_the_root_and_cdata(): void {
+        $this->assertSame(['_value' => 'abc'], XmlHelper::xmlToArray('<p>abc</p>'));
+        $this->assertSame(['_value' => 'a<b>c'], XmlHelper::xmlToArray('<p>a<![CDATA[<b>]]>c</p>'));
+        $this->assertSame([], XmlHelper::xmlToArray('<p/>'));
+        $this->assertSame(['a' => ['1', '2'], 'b' => ['@c' => 'x', '_value' => '3']], XmlHelper::xmlToArray("<r>\n <a>1</a>\n <a>2</a>\n <b c=\"x\">3</b>\n</r>"));
+    }
 }

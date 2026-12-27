@@ -157,9 +157,11 @@ abstract class Component {
 
     public function getDuration(): ?DateInterval {
         $value = $this->getText('DURATION');
-        if ($value === null || $value === '') {
-            return null;
-        }
+
+        return $value === null || $value === '' ? null : self::parseDuration($value);
+    }
+
+    private static function parseDuration(string $value): ?DateInterval {
         $negative = str_starts_with($value, '-');
         try {
             $interval = new DateInterval(ltrim($value, '+-'));
@@ -196,6 +198,33 @@ abstract class Component {
                 if ($date !== null) {
                     $dates[] = $date;
                 }
+            }
+        }
+
+        return $dates;
+    }
+
+    /**
+     * Zusätzliche Termine einer Serie (RDATE). Nur ein Wert als Zeitraum (VALUE=PERIOD)
+     * nennt ein eigenes Ende; sonst gilt die Dauer der Serie.
+     *
+     * @return list<array{start: DateTimeImmutable, end: DateTimeImmutable|null}>
+     */
+    public function getRecurrenceDates(DateTimeZone $default): array {
+        $dates = [];
+        foreach ($this->getProperties('RDATE') as $property) {
+            foreach ($property->getParts() as $part) {
+                [$from, $to] = explode('/', $part, 2) + [1 => ''];
+                $start = self::parseDate($from, $property, $default);
+                if ($start === null) {
+                    continue;
+                }
+                $end = null;
+                if ($to !== '') {
+                    $duration = self::parseDuration($to);
+                    $end = $duration !== null ? $start->add($duration) : self::parseDate($to, $property, $default);
+                }
+                $dates[] = ['start' => $start, 'end' => $end];
             }
         }
 
