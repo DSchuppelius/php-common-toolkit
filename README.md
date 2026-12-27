@@ -981,6 +981,12 @@ Public License 2.0, unmodified) and `data/unicode/confusables.txt` (Unicode, Uni
 
 ## Versions
 
+### 2.33.1
+
+- **Fehler behoben:** Ein mit `setLogger()` an einer Klasse aus `HelperAbstract` (`File`, `Shell`, `CsvFile` …)
+  gesetzter Logger überlebte `LoggerRegistry::resetLogger()` und nahm danach weiter die Meldungen dieser Klassen an.
+  Verlangt `php-error-toolkit` 2.12.
+
 ### 2.33.0
 
 - **Fehler behoben:** `Document::expand()` übernimmt die Zusatztermine einer Serie (`RDATE`, auch als `VALUE=PERIOD` mit
